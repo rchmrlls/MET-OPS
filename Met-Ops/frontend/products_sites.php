@@ -46,14 +46,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $active = ($_POST['active'] ?? '1') === '1' ? 1 : 0;
                 if (!$id && (!$name || !$ht || !$qb || !$hd || !$qd)) throw new RuntimeException('New products need a name, both codes, and both descriptions.');
+                // if (!$id && (!$name || !$qb || !$hd)) throw new RuntimeException('New products need a name, invoice code, and HT description.');
                 if ($name === '' || mb_strlen($name) > 255 || mb_strlen($ht) > 100 || mb_strlen($qb) > 100 || mb_strlen($hd) > 255 || mb_strlen($qd) > 255 || mb_strlen($um) > 40) throw new RuntimeException('A product field is missing or too long.');
                 if ($active && (!$ht || !$qb || !$hd || !$qd)) throw new RuntimeException('Active products require both codes and descriptions.');
+                // if ($active && (!$qb || !$hd)) throw new RuntimeException('Active products require an invoice code and HT description.');
                 if (($price !== '' && (!is_numeric($price) || (float)$price < 0)) || ($kg !== '' && (!is_numeric($kg) || (float)$kg < 0))) throw new RuntimeException('Price and KG/Box must be non-negative numbers.');
                 foreach (['product_name' => $name, 'ht_code' => $ht, 'qb_code' => $qb] as $col => $val) {
                     $q = $pdo->prepare("SELECT id FROM products WHERE LOWER(TRIM($col))=LOWER(TRIM(?)) AND id<>? LIMIT 1");
                     $q->execute([$val, $id ?: 0]);
                     if ($q->fetchColumn()) throw new RuntimeException('That product name or code is already in use.');
                 }
+
+                // UPDATED CODE — allows blank HT Code
+                // foreach (['product_name' => $name, 'ht_code' => $ht, 'qb_code' => $qb] as $col => $val) {
+                //     if ($col === 'ht_code' && trim((string)$val) === '') continue;
+
+                //     $q = $pdo->prepare("SELECT id FROM products WHERE LOWER(TRIM($col))=LOWER(TRIM(?)) AND id<>? LIMIT 1");
+                //     $q->execute([$val, $id ?: 0]);
+
+                //     if ($q->fetchColumn()) {
+                //         throw new RuntimeException('That product name or code is already in use.');
+                //     }
+                // }
                 if ($id) {
                     $q = $pdo->prepare('SELECT active FROM products WHERE id=?');
                     $q->execute([$id]);
@@ -264,7 +278,9 @@ if ($manager && $unclassifiedProducts): ?><div class="alert alert-warning" role=
                             <legend>Product identity</legend>
                             <div class="row g-3">
                                 <div class="col-md-4"><label class="form-label" for="productName">Product Name</label><input class="form-control" id="productName" name="product_name" maxlength="255" required value="<?= e($postedProduct['product_name'] ?? '') ?>"></div>
-                                <div class="col-md-4"><label class="form-label" for="productHt">HT Code</label><input class="form-control" id="productHt" name="ht_code" maxlength="100" data-product-required value="<?= e($postedProduct['ht_code'] ?? '') ?>">
+                                <div class="col-md-4"><label class="form-label" for="productHt">HT Code</label>
+                                    <!-- <input class="form-control" id="productHt" name="ht_code" maxlength="100" data-product-required value="<?= e($postedProduct['ht_code'] ?? '') ?>"> -->
+                                    <input class="form-control" id="productHt" name="ht_code" maxlength="100" value="<?= e($postedProduct['ht_code'] ?? '') ?>">
                                     <div class="form-text">Withdrawal identifier from your HT list.</div>
                                 </div>
                                 <div class="col-md-4"><!-- Former label: QB Code. --><label class="form-label" for="productQb">Invoice Code</label><input class="form-control" id="productQb" name="qb_code" maxlength="100" value="<?= e($postedProduct['qb_code'] ?? '') ?>">

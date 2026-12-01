@@ -31,7 +31,7 @@ if (!is_array($rawIds) || !$rawIds) {
 }
 if (count($rawIds) > 250) {
     http_response_code(400);
-    exit('The withdrawal selection is too large. Select no more than 25 unique withdrawals.');
+    exit('The withdrawal selection is too large. Select no more than 35 unique withdrawals.');
 }
 
 $ids = [];
@@ -52,9 +52,9 @@ if (!$ids) {
     http_response_code(400);
     exit('Select at least one withdrawal.');
 }
-if (count($ids) > 25) {
+if (count($ids) > 35) {
     http_response_code(400);
-    exit('Select no more than 25 unique withdrawals in one batch.');
+    exit('Select no more than 35 unique withdrawals in one batch.');
 }
 if ($action === 'export') set_time_limit(min(300, 30 + (15 * count($ids))));
 

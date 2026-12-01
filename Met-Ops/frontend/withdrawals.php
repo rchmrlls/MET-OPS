@@ -66,7 +66,7 @@ $records = $s->fetchAll();
                     <strong><?= e($batchStartObject->format('F d, Y')) ?> &ndash; <?= e($batchEndObject->format('F d, Y')) ?></strong>
                     <span class="text-secondary ms-2"><?= count($records) ?> withdrawal(s) available</span>
                     <span class="text-secondary ms-2" id="batchSelectionCount" aria-live="polite">0 selected</span>
-                    <span class="text-secondary ms-2">Up to 25 per batch</span>
+                    <span class="text-secondary ms-2">Up to 35 per batch</span>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-light btn-sm" id="selectAllBatch" <?= !$records ? 'disabled' : '' ?>>Select all</button>
