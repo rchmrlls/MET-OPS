@@ -110,7 +110,6 @@ foreach ($weightStmt->fetchAll(PDO::FETCH_ASSOC) as $weightRow) {
     ) {
         $productWeights[$productId] = (float) $kgPerBox;
     }
-
 }
 
 
@@ -696,7 +695,9 @@ foreach ($values as $item) {
 
             input.addEventListener('input', renderSuggestions);
             const tableWrap = root.closest('.withdrawal-table-wrap');
-            tableWrap?.addEventListener('scroll', positionSuggestions, { passive: true });
+            tableWrap?.addEventListener('scroll', positionSuggestions, {
+                passive: true
+            });
             window.addEventListener('resize', positionSuggestions);
             input.addEventListener('keydown', event => {
                 if (event.key === 'ArrowDown' && !list.hidden) {

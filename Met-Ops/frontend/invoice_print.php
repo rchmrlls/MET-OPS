@@ -271,7 +271,7 @@ $invoiceTitle = 'Invoice ' . (string) $invoice['invoice_number'];
             $setCell(31, 4, $salesDisplay, 'align-right', 2);
             $setCell(31, 10, $discountDisplay, 'align-right cell-right-edge');
             $setCell(32, 4, $vatDisplay, 'align-right', 2);
-            $setCell(32, 10, $vatDisplay, 'align-right cell-right-edge');
+            // $setCell(32, 10, $vatDisplay, 'align-right cell-right-edge');
             $setCell(34, 5, $zeroRatedDisplay, 'align-right');
             $setCell(34, 10, $withholdingDisplay, 'align-right cell-right-edge');
             $setCell(35, 4, $nonVatDisplay, 'align-center', 2);
