@@ -57,7 +57,7 @@ $totalPages = max(1, (int) ceil($total / $pageSize));
 $page = min($requestedPage, $totalPages);
 $offset = ($page - 1) * $pageSize;
 $query = $pdo->prepare(
-    'SELECT i.id,i.invoice_number,i.invoice_date,i.status,i.printed_at,
+    'SELECT i.id,i.invoice_number,i.invoice_date,i.status,i.finalized_at,i.voided_at,i.void_reason,i.source_invoice_id,i.printed_at,
             i.customer_name_snapshot AS customer_name,
             w.withdrawal_no,COALESCE(invoice_lines.item_count,0) AS item_count,
             COALESCE(i.print_subtotal - COALESCE(i.print_discount_amount,0),invoice_lines.line_total) AS total_due
@@ -132,15 +132,27 @@ require __DIR__ . '/includes/layout_start.php';
                             <td><?= e($invoice['withdrawal_no'] ?: '—') ?></td>
                             <td><?= (int) $invoice['item_count'] ?></td>
                             <td class="text-end"><?= $invoice['total_due'] === null ? '—' : number_format((float) $invoice['total_due'], 2) ?></td>
-                            <td><span class="status-pill <?= e(status_class($invoice['status'])) ?>"><?= e($invoice['status']) ?></span></td>
+                            <td><span class="status-pill <?= $invoice['voided_at'] !== null ? 'status-danger' : ($invoice['finalized_at'] !== null ? 'status-success' : 'status-info') ?>"><?= $invoice['voided_at'] !== null ? 'Voided' : ($invoice['finalized_at'] !== null ? 'Finalized' : 'Draft') ?></span><?php if ($invoice['voided_at'] !== null): ?><div class="small text-secondary" title="<?= e($invoice['void_reason']) ?>">Reason: <?= e($invoice['void_reason']) ?></div><?php endif; ?><?php if (!empty($invoice['source_invoice_id'])): ?><div class="small text-secondary">Copy of invoice #<?= (int)$invoice['source_invoice_id'] ?></div><?php endif; ?></td>
                             <td><span class="status-pill <?= $invoice['printed_at'] === null ? 'status-warning' : 'status-success' ?>" data-invoice-print-status="<?= (int) $invoice['id'] ?>"><?= $invoice['printed_at'] === null ? 'NOT PRINTED' : 'PRINTED' ?></span></td>
                             <td class="text-end">
-                                <?php if ($invoice['invoice_number'] && (int) $invoice['item_count'] > 0): ?>
+                                <?php if ($invoice['voided_at'] === null && $invoice['invoice_number'] && (int) $invoice['item_count'] > 0): ?>
                                     <a class="btn btn-sm btn-outline-primary" data-invoice-print href="invoice_print.php?invoice_id=<?= (int) $invoice['id'] ?>">
                                         <i class="bi bi-printer" aria-hidden="true"></i> Print
                                     </a>
                                 <?php else: ?>
-                                    <span class="text-secondary small">Not printable</span>
+                                    <span class="text-secondary small"><?= $invoice['voided_at'] !== null ? 'Voided' : 'Not printable' ?></span>
+                                <?php endif; ?>
+                                <?php if (($_SESSION['user']['role'] ?? '') === 'Admin'): ?>
+                                    <form method="post" action="<?= e(APP_BASE_URL) ?>/backend/controllers/invoice_correction.php" class="d-inline">
+                                        <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="invoice_id" value="<?= (int)$invoice['id'] ?>">
+                                        <?php if ($invoice['voided_at'] !== null): ?>
+                                            <button class="btn btn-sm btn-outline-secondary" name="action" value="copy" type="submit">Create Copy</button>
+                                        <?php elseif ($invoice['finalized_at'] !== null): ?>
+                                            <input type="text" name="void_reason" maxlength="500" required placeholder="Void reason" aria-label="Reason for voiding invoice">
+                                            <button class="btn btn-sm btn-outline-danger" name="action" value="void" type="submit">Void</button>
+                                            <button class="btn btn-sm btn-danger" name="action" value="void_copy" type="submit" data-confirm-void>Void &amp; Copy</button>
+                                        <?php endif; ?>
+                                    </form>
                                 <?php endif; ?>
                             </td>
                         </tr>
@@ -169,4 +181,16 @@ require __DIR__ . '/includes/layout_start.php';
     <?php endif; ?>
 </section>
 
+<script>
+document.querySelectorAll('form[action$="invoice_correction.php"]').forEach(form => form.addEventListener('submit', event => {
+    const action = event.submitter?.value;
+    if (!['void', 'void_copy'].includes(action)) return;
+    const reason = form.elements.void_reason?.value.trim();
+    if (!reason) { event.preventDefault(); alert('Enter a reason before voiding this invoice.'); return; }
+    const message = action === 'void_copy'
+        ? 'Void this invoice and create an editable replacement? The original will remain preserved, and its invoice number will not be reused.'
+        : 'Void this invoice? Its original records will remain preserved and it will be excluded from active pricing history.';
+    if (!window.confirm(message)) event.preventDefault();
+}));
+</script>
 <?php require __DIR__ . '/includes/footer.php'; ?>

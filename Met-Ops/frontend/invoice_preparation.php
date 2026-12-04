@@ -3,6 +3,7 @@
 //declare(strict_types=1);
 $page_title = 'Invoice Preparation';
 require __DIR__ . '/includes/layout_start.php';
+require_once __DIR__ . '/../backend/core/invoice_pricing.php';
 
 $pdo = db();
 $no = trim($_GET['withdrawal_no'] ?? '');
@@ -30,20 +31,28 @@ if (!$w) {
     require __DIR__ . '/includes/footer.php';
     exit;
 }
-
-$s = $pdo->prepare('SELECT * FROM invoices WHERE withdrawal_id = ?');
+$s = $pdo->prepare('SELECT * FROM invoices WHERE withdrawal_id = ? AND voided_at IS NULL ORDER BY id DESC LIMIT 1');
 $s->execute([$w['id']]);
 $inv = $s->fetch();
+$createdInvoiceNow = false;
+$initialPriceSources = [];
 
 if (!$inv) {
+    if (in_array($w['status'], ['Cancelled', 'Invoiced'], true)) {
+        echo '<div class="alert alert-warning">This withdrawal is ' . e($w['status']) . ' and cannot start a new invoice draft.</div><a class="btn btn-light mb-3" href="withdrawals.php">Return to register</a>';
+        require __DIR__ . '/includes/footer.php';
+        exit;
+    }
+    acquire_invoice_number_lock($pdo);
     $pdo->beginTransaction();
+    $generatedInvoiceNumber = next_invoice_number($pdo);
 
     $s = $pdo->prepare(
         'INSERT INTO invoices
          (withdrawal_id, customer_id, customer_name_snapshot, customer_tin_snapshot,
-          customer_address_snapshot, customer_terms_snapshot, invoice_date, po_no,
+          customer_address_snapshot, customer_terms_snapshot, invoice_number, invoice_date, po_no,
           status, created_by, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, "Draft", ?, ?)'
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "Draft", ?, ?)'
     );
 
     $s->execute([
@@ -53,6 +62,7 @@ if (!$inv) {
         $w['tin'],
         $w['business_address'],
         $w['payment_terms'],
+        $generatedInvoiceNumber,
         $w['form_date'],
         $w['po_no'],
         $_SESSION['user']['id'],
@@ -63,7 +73,7 @@ if (!$inv) {
 
     $s = $pdo->prepare(
         'SELECT wi.*, p.qb_code, p.qb_description, p.u_m, p.vat_classification,
-                p.default_price,p.packs_per_box
+                p.packs_per_box
          FROM withdrawal_items wi
          LEFT JOIN products p ON p.id = wi.product_id
          WHERE wi.withdrawal_id = ?
@@ -72,6 +82,13 @@ if (!$inv) {
 
     $s->execute([$w['id']]);
     $copy = $s->fetchAll();
+    $resolvedPrices = invoice_pricing_resolve_latest(
+        $pdo,
+        (int) $w['client_id'],
+        (string) $w['form_date'],
+        $copy,
+        $iid
+    );
 
     $ins = $pdo->prepare(
         'INSERT INTO invoice_items
@@ -82,7 +99,8 @@ if (!$inv) {
     );
 
     foreach ($copy as $it) {
-        $price = (float) ($it['default_price'] ?? 0);
+        $resolvedPrice = invoice_pricing_for_line($resolvedPrices, $it['product_id'] ?? null, $it['u_m'] ?? null);
+        $price = $resolvedPrice === null ? 0.0 : (float) $resolvedPrice['price_each'];
         $sourceQuantity = (int) $it['quantity'];
         $packsPerBox = (int) ($it['packs_per_box'] ?? 0);
         $isPacks = ($it['unit'] ?? 'box') === 'packs';
@@ -107,10 +125,14 @@ if (!$inv) {
             $_SESSION['user']['id'],
             $_SESSION['user']['id']
         ]);
+        $lineId = (int) $pdo->lastInsertId();
+        $initialPriceSources[$lineId] = $resolvedPrice === null
+            ? ['source' => 'manual_required']
+            : $resolvedPrice;
     }
 
     $pdo->prepare(
-        'UPDATE withdrawals SET status = ?, updated_by = ? WHERE id = ?'
+        "UPDATE withdrawals SET status = ?, updated_by = ? WHERE id = ? AND status NOT IN ('Cancelled','Invoiced')"
     )->execute([
         'Invoice Preparation',
         $_SESSION['user']['id'],
@@ -118,6 +140,8 @@ if (!$inv) {
     ]);
 
     $pdo->commit();
+    release_invoice_number_lock($pdo);
+    $createdInvoiceNow = true;
 
     $s = $pdo->prepare('SELECT * FROM invoices WHERE id = ?');
     $s->execute([$iid]);
@@ -134,16 +158,54 @@ $s = $pdo->prepare(
 );
 $s->execute([$inv['id']]);
 $lines = $s->fetchAll();
+$customerPriceVersions = invoice_pricing_find_customer_prices(
+    $pdo,
+    (int)$inv['customer_id'],
+    array_map(static fn(array $line): array => ['product_id' => $line['product_id'], 'u_m' => $line['u_m']], $lines)
+);
 
 $products = get_products($pdo);
 $products = array_values(array_filter($products, static fn($p) => trim((string)($p['qb_code'] ?? '')) !== ''));
 $customers = $pdo->query('SELECT id,client_name,qb_list_id FROM clients WHERE active=1 ORDER BY client_name')->fetchAll();
 $discountOptions = invoice_print_discount_options();
-$locked = in_array($inv['status'], ['Invoiced', 'Queued', 'Processing', 'Uncertain Result'], true);
+$finalized = $inv['finalized_at'] !== null;
+$voided = $inv['voided_at'] !== null;
+$locked = $finalized || $voided || in_array($inv['status'], ['Invoiced', 'Queued', 'Processing', 'Uncertain Result'], true);
 
 $sum = 0;
 foreach ($lines as $ln) {
     $sum += (float) $ln['amount'];
+}
+$priceUiByLineId = [];
+foreach ($lines as $ln) {
+    $lineId = (int) $ln['id'];
+    $source = $createdInvoiceNow
+        ? ($initialPriceSources[$lineId] ?? ['source' => 'manual_required'])
+        : ['source' => 'saved'];
+    if ($source['source'] === 'customer') {
+        $sourceLabel = 'Customer Price (current) Â· review for backdated invoices';
+    } elseif ($source['source'] === 'historical') {
+        $sourceDate = DateTimeImmutable::createFromFormat('!Y-m-d', (string) $source['invoice_date']);
+        $sourceLabel = 'Previous Invoice Price';
+        if ($sourceDate) {
+            $sourceLabel .= ' · Last invoice: '
+                . (trim((string) ($source['invoice_number'] ?? '')) !== '' ? (string) $source['invoice_number'] : 'number unavailable')
+                . ' | ' . $sourceDate->format('M j, Y');
+        }
+    } elseif ($source['source'] === 'manual_required') {
+        $sourceLabel = 'Manual Entry Required · No saved customer or invoice price';
+    } else {
+        $sourceLabel = 'Saved invoice price';
+    }
+    $priceUiByLineId[$lineId] = [
+        'source' => $source['source'],
+        'label' => $sourceLabel,
+        'value' => $createdInvoiceNow && $source['source'] === 'manual_required'
+            ? ''
+            : number_format((float) $ln['price_each'], 2, '.', ','),
+        'customer_price_version' => (int)(invoice_pricing_for_line($customerPriceVersions, $ln['product_id'] ?? null, $ln['u_m'])['version'] ?? 0),
+        'customer_saved_price' => invoice_pricing_for_line($customerPriceVersions, $ln['product_id'] ?? null, $ln['u_m'])['price_each'] ?? '',
+    ];
 }
 ?>
 
@@ -158,7 +220,7 @@ foreach ($lines as $ln) {
     </div>
 
     <div class="toolbar">
-        <?php if (!empty($inv['invoice_number'])): ?>
+        <?php if (!$voided && !empty($inv['invoice_number'])): ?>
             <span class="status-pill <?= $inv['printed_at'] === null ? 'status-warning' : 'status-success' ?>" data-invoice-print-status="<?= (int) $inv['id'] ?>"><?= $inv['printed_at'] === null ? 'NOT PRINTED' : 'PRINTED' ?></span>
             <a data-invoice-print href="invoice_print.php?invoice_id=<?= (int) $inv['id'] ?>" class="btn btn-outline-primary">
                 <i class="bi bi-printer" aria-hidden="true"></i>
@@ -176,8 +238,7 @@ foreach ($lines as $ln) {
 <div class="notice warning">
     <strong>QuickBooks posting is unavailable:</strong>
     this installation has no Web Connector service or verified company-file mappings. Drafts save locally; sending is disabled to prevent unsupported fields or duplicate inventory effects.
-</div>
--->
+</div> -->
 
 <form
     method="post"
@@ -186,6 +247,7 @@ foreach ($lines as $ln) {
     <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="invoice_id" value="<?= (int) $inv['id'] ?>">
     <input type="hidden" name="withdrawal_no" value="<?= e($no) ?>">
+    <input type="hidden" name="save_action" value="draft" data-save-action>
 
     <section class="panel">
         <div class="panel-header">
@@ -195,7 +257,7 @@ foreach ($lines as $ln) {
             </div>
 
             <span class="status-pill <?= e(status_class($inv['status'])) ?>">
-                <?= e($inv['status']) ?>
+                <?= $voided ? 'Voided' : ($finalized ? 'Finalized' : e($inv['status'])) ?>
             </span>
         </div>
 
@@ -208,7 +270,7 @@ foreach ($lines as $ln) {
 
                 <div class="col-md-3">
                     <label class="form-label">CUSTOMER NAME <span class="required-mark">*</span></label>
-                    <select class="form-select" name="customer_id" required <?= $locked ? 'disabled' : '' ?>>
+                    <select class="form-select" id="invoiceCustomer" name="customer_id" required <?= $locked ? 'disabled' : '' ?>>
                         <option value="">Select customer</option>
                         <?php foreach ($customers as $customer): ?>
                             <option value="<?= (int)$customer['id'] ?>" <?= (int)$inv['customer_id'] === (int)$customer['id'] ? 'selected' : '' ?>><?= e($customer['client_name']) ?><?php if (false): ?> — QuickBooks mapping required<?php endif; ?></option>
@@ -228,6 +290,7 @@ foreach ($lines as $ln) {
                     <input
                         class="form-control"
                         type="date"
+                        id="invoiceDate"
                         name="invoice_date"
                         value="<?= e($inv['invoice_date']) ?>"
                         required
@@ -407,9 +470,14 @@ foreach ($lines as $ln) {
                                     type="text"
                                     inputmode="decimal"
                                     name="items[<?= $i ?>][price_each]"
-                                    value="<?= number_format((float) $ln['price_each'], 2, '.', ',') ?>"
+                                    value="<?= e($priceUiByLineId[(int) $ln['id']]['value']) ?>"
+                                    data-price-source="<?= e($priceUiByLineId[(int) $ln['id']]['source']) ?>"
+                                    data-customer-price-version="<?= (int)$priceUiByLineId[(int)$ln['id']]['customer_price_version'] ?>"
+                                    data-customer-saved-price="<?= e($priceUiByLineId[(int)$ln['id']]['customer_saved_price']) ?>"
+                                    data-user-edited="0"
                                     required
                                     <?= $locked ? 'readonly' : '' ?>>
+                                <div class="small text-secondary mt-1 invoice-price-source" data-price-source-label role="status"><?= e($priceUiByLineId[(int) $ln['id']]['label']) ?></div>
                             </td>
 
                             <td>
@@ -449,7 +517,7 @@ foreach ($lines as $ln) {
         <div class="panel-body d-flex justify-content-end">
             <div class="total-card">
                 <div class="total-row">
-                    <span>Invoice total</span>
+                    <span>Subtotal (line amounts)</span>
                     <strong>
                         &#8369;
                         <span data-invoice-total><?= number_format($sum, 2) ?></span>
@@ -482,8 +550,14 @@ foreach ($lines as $ln) {
             </a>
 
             <?php if (!$locked): ?>
-                <button class="btn btn-primary" type="submit">
+                <button class="btn btn-outline-primary" type="button" id="saveCustomerPrices">
+                    Save Customer Prices
+                </button>
+                <button class="btn btn-primary" type="submit" name="save_action" value="draft">
                     Save Invoice Draft
+                </button>
+                <button class="btn btn-success" type="submit" name="save_action" value="finalize" data-finalize-invoice>
+                    Finalize Invoice
                 </button>
 
                 <!-- QuickBooks submission action temporarily disabled.
@@ -497,12 +571,164 @@ foreach ($lines as $ln) {
                 -->
             <?php endif; ?>
         </div>
+        <?php if (!$locked): ?>
+            <span class="small text-secondary mt-2 d-block" id="customerPriceSaveStatus" role="status" aria-live="polite"></span>
+        <?php endif; ?>
     </div>
 </form>
 
 <script>
     document.addEventListener('DOMContentLoaded', () => {
+        const invoiceForm = document.getElementById('invoiceForm');
+        let submitting = false;
+        invoiceForm?.addEventListener('submit', async event => {
+            if (invoiceForm.dataset.confirmedFinalize === '1') {
+                delete invoiceForm.dataset.confirmedFinalize;
+                return;
+            }
+            if (submitting) {
+                event.preventDefault();
+                return;
+            }
+            if (event.submitter?.matches('[data-finalize-invoice]')) {
+                event.preventDefault();
+                const result = await Swal.fire({
+                    title: 'Finalize Invoice?',
+                    text: 'This invoice will be recorded as a completed transaction. Its saved product prices will be available for future invoice preparation, and ordinary editing will no longer be permitted.',
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: 'Finalize Invoice',
+                    cancelButtonText: 'Review invoice',
+                    confirmButtonColor: '#198754'
+                });
+                if (!result.isConfirmed) return;
+                submitting = true;
+                invoiceForm.querySelector('[data-save-action]').value = 'finalize';
+                invoiceForm.querySelectorAll('button[type="submit"]').forEach(button => button.disabled = true);
+                invoiceForm.submit();
+                return;
+            }
+            if (invoiceForm.dataset.confirmedFinalize === '1') {
+                delete invoiceForm.dataset.confirmedFinalize;
+                return;
+            }
+            submitting = true;
+            invoiceForm.querySelectorAll('button[type="submit"]').forEach(button => button.disabled = true);
+        });
         const tbody = document.querySelector('#invoiceLines tbody');
+        const customer = document.getElementById('invoiceCustomer');
+        const invoiceDate = document.getElementById('invoiceDate');
+        const invoiceId = document.querySelector('input[name="invoice_id"]')?.value || '';
+        const csrf = document.querySelector('input[name="_csrf"]')?.value || '';
+        const requestNumberByRow = new WeakMap();
+        if (!tbody || !customer || !invoiceDate) return;
+
+        const priceField = row => row.querySelector('.invoice-price');
+        const sourceField = row => row.querySelector('[data-price-source-label]');
+        const selectedProduct = row => row.querySelector('.product-select')?.selectedOptions[0];
+
+        function setPriceSource(row, source, label) {
+            const price = priceField(row);
+            const message = sourceField(row);
+            if (price) price.dataset.priceSource = source;
+            if (message) message.textContent = label;
+        }
+
+        function historyLabel(history) {
+            const invoiceNumber = history.invoice_number || 'number unavailable';
+            return 'Previous Invoice Price · Last invoice: ' + invoiceNumber + ' | ' + history.invoice_date_display;
+        }
+
+        function applyResolvedPrice(row, resolved) {
+            const price = priceField(row);
+            if (!price) return;
+            price.dataset.userEdited = '0';
+            price.dataset.customerPriceVersion = resolved?.source === 'customer' ? String(resolved.version) : '0';
+            price.dataset.customerSavedPrice = resolved?.source === 'customer' ? String(resolved.price_each) : '';
+            if (resolved) {
+                price.value = window.formatMoneyValue(resolved.price_each);
+                if (resolved.source === 'customer') {
+                    setPriceSource(row, 'customer', 'Customer Price (current) · Review for backdated invoices');
+                } else {
+                    setPriceSource(row, 'historical', historyLabel(resolved));
+                }
+            } else {
+                price.value = '';
+                setPriceSource(row, 'manual_required', 'Manual Entry Required · No saved customer or invoice price');
+            }
+            updateAmount(row);
+        }
+
+        async function refreshPrices(rows, customerId = customer.value, date = invoiceDate.value) {
+            const requested = rows.filter(row => selectedProduct(row)?.value);
+            if (!requested.length) return;
+            const tokens = new Map();
+            requested.forEach(row => {
+                const token = (requestNumberByRow.get(row) || 0) + 1;
+                requestNumberByRow.set(row, token);
+                tokens.set(row, token);
+                setPriceSource(row, 'loading', 'Checking customer history…');
+            });
+
+            const payload = new URLSearchParams();
+            payload.set('_csrf', csrf);
+            payload.set('customer_id', customerId);
+            payload.set('invoice_id', invoiceId);
+            payload.set('invoice_date', date);
+            requested.forEach((row, index) => {
+                const option = selectedProduct(row);
+                payload.set(`items[${index}][product_id]`, option.value);
+                payload.set(`items[${index}][u_m]`, row.querySelector('.invoice-unit')?.value ?? option.dataset.um ?? '');
+            });
+
+            try {
+                const response = await fetch('<?= e(APP_BASE_URL) ?>/backend/api/invoice_historical_prices.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        Accept: 'application/json'
+                    },
+                    body: payload.toString()
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'The price lookup failed.');
+                requested.forEach((row, index) => {
+                    if (requestNumberByRow.get(row) !== tokens.get(row)) return;
+                    const selected = selectedProduct(row);
+                    const item = result.items?.[index];
+                    const resolved = item?.product_id === Number(selected?.value) ? item.price : null;
+                    applyResolvedPrice(row, resolved);
+                });
+            } catch (error) {
+                requested.forEach(row => {
+                    if (requestNumberByRow.get(row) !== tokens.get(row)) return;
+                    const price = priceField(row);
+                    if (price) {
+                        price.value = '';
+                        price.dataset.userEdited = '0';
+                        price.dataset.customerPriceVersion = '0';
+                        price.dataset.customerSavedPrice = '';
+                    }
+                    setPriceSource(row, 'manual_required', 'Price history unavailable · Enter a price manually');
+                    updateAmount(row);
+                });
+            }
+        }
+
+        function updateProductFields(row, option) {
+            row.querySelector("input[name$='[item_code]']").value = option.dataset.code || '';
+            row.querySelector("input[name$='[description]']").value = option.dataset.desc || '';
+            row.querySelector("input[name$='[product_name]']").value = option.dataset.name || '';
+            row.querySelector("input[name$='[u_m]']").value = option.dataset.um || '';
+            const taxControl = row.querySelector('.invoice-tax');
+            if (taxControl) taxControl.value = option.dataset.vatClassification === 'vatable' ? 'Tax' : 'Non';
+        }
+
+        tbody.querySelectorAll('.product-select').forEach(select => {
+            select.dataset.previousProductId = select.value;
+        });
+
         document.querySelector('#addInvoiceLine')?.addEventListener('click', () => {
             const row = tbody.rows[0]?.cloneNode(true);
             if (!row) return;
@@ -518,10 +744,23 @@ foreach ($lines as $ln) {
                 else if (el.name.endsWith('[quantity]')) el.value = '1';
                 else if (el.name.endsWith('[price_each]')) el.value = '0.00';
             });
+            const price = priceField(row);
+            if (price) {
+                price.value = '';
+                price.dataset.priceSource = 'manual_required';
+                price.dataset.userEdited = '0';
+                price.dataset.customerPriceVersion = '0';
+                price.dataset.customerSavedPrice = '';
+            }
+            const priceSource = sourceField(row);
+            if (priceSource) priceSource.textContent = 'Select a product to check customer history';
+            const productSelect = row.querySelector('.product-select');
+            if (productSelect) productSelect.dataset.previousProductId = '';
             row.querySelector("input[name$='[source_type]']").value = 'ADDITIONAL';
             const printType = row.querySelector("select[name$='[print_type]']");
             if (printType) printType.value = 'Regular';
             tbody.appendChild(row);
+            recalculateInvoiceTotal();
         });
         tbody.addEventListener('click', event => {
             const button = event.target.closest('.remove-invoice-line');
@@ -530,21 +769,198 @@ foreach ($lines as $ln) {
                 recalculateInvoiceTotal();
             }
         });
-        tbody.addEventListener('change', (event) => {
+        tbody.addEventListener('change', event => {
+            if (event.target.matches('.invoice-unit')) {
+                const row = event.target.closest('tr');
+                const price = priceField(row);
+                if (price?.value && !window.confirm('Changing the selling unit will check for a customer or invoice price in that unit. Continue?')) return;
+                void refreshPrices([row]);
+                return;
+            }
             if (!event.target.matches('.product-select')) return;
-            const row = event.target.closest('tr');
-            const opt = event.target.selectedOptions[0];
-            if (!opt?.value) return;
-            row.querySelector("input[name$='[item_code]']").value = opt.dataset.code || '';
-            row.querySelector("input[name$='[description]']").value = opt.dataset.desc || '';
-            row.querySelector("input[name$='[product_name]']").value = opt.dataset.name || '';
-            row.querySelector("input[name$='[u_m]']").value = opt.dataset.um || '';
-            const taxControl = row.querySelector('.invoice-tax');
-            if (taxControl) taxControl.value = opt.dataset.vatClassification === 'vatable' ? 'Tax' : 'Non';
-            const price = row.querySelector('.invoice-price');
-            if (!price.value || window.parseMoneyValue(price.value) === 0) price.value = window.formatMoneyValue(opt.dataset.price || 0);
-            updateAmount(row);
+            const select = event.target;
+            const row = select.closest('tr');
+            const price = priceField(row);
+            const nextProductId = select.value;
+            const previousProductId = select.dataset.previousProductId || '';
+            if (nextProductId !== previousProductId && price?.value && price.dataset.userEdited === '1' &&
+                !window.confirm('Changing the product will replace this manually adjusted price with the selected customer’s history when available. Continue?')) {
+                select.value = previousProductId;
+                return;
+            }
+
+            select.dataset.previousProductId = nextProductId;
+            if (!nextProductId) {
+                row.querySelector("input[name$='[item_code]']").value = '';
+                row.querySelector("input[name$='[description]']").value = '';
+                row.querySelector("input[name$='[product_name]']").value = '';
+                row.querySelector("input[name$='[u_m]']").value = '';
+                if (price) {
+                    price.value = '';
+                    price.dataset.userEdited = '0';
+                }
+                setPriceSource(row, 'manual_required', 'Select a product to check customer history');
+                updateAmount(row);
+                return;
+            }
+
+            updateProductFields(row, selectedProduct(row));
+            if (price) {
+                price.value = '';
+                price.dataset.userEdited = '0';
+            }
+            void refreshPrices([row]);
         });
+
+        let lastCustomerId = customer.value;
+        customer.addEventListener('change', async () => {
+            const nextCustomerId = customer.value;
+            if (nextCustomerId === lastCustomerId) return;
+            const hasPrices = [...tbody.querySelectorAll('.invoice-price')].some(price => price.value.trim() !== '');
+            if (hasPrices && !window.confirm('Changing the customer will replace current line prices with that customer’s history where available. Continue?')) {
+                customer.value = lastCustomerId;
+                return;
+            }
+            lastCustomerId = nextCustomerId;
+            await refreshPrices([...tbody.rows], nextCustomerId, invoiceDate.value);
+        });
+
+        let lastInvoiceDate = invoiceDate.value;
+        invoiceDate.addEventListener('change', async () => {
+            const nextDate = invoiceDate.value;
+            if (nextDate === lastInvoiceDate) return;
+            const hasPrices = [...tbody.querySelectorAll('.invoice-price')].some(price => price.value.trim() !== '');
+            if (hasPrices && !window.confirm('Changing the invoice date may change which historical prices qualify. Refresh the current line prices?')) {
+                invoiceDate.value = lastInvoiceDate;
+                return;
+            }
+            lastInvoiceDate = nextDate;
+            await refreshPrices([...tbody.rows], customer.value, nextDate);
+        });
+
+        tbody.addEventListener('input', event => {
+            if (event.target.matches('.invoice-price')) {
+                const price = event.target;
+                const row = price.closest('tr');
+                if (['customer', 'historical', 'saved'].includes(price.dataset.priceSource)) {
+                    const prior = price.dataset.priceSource === 'customer' ? 'Customer Price' : (price.dataset.priceSource === 'historical' ? 'Previous Invoice Price' : 'Saved invoice price');
+                    setPriceSource(row, 'adjusted', 'Modified · ' + prior);
+                } else if (price.dataset.priceSource === 'manual_required') {
+                    setPriceSource(row, 'manual_entered', price.value.trim() === '' ? 'Manual Entry Required' : 'Manual Price Entered');
+                }
+                price.dataset.userEdited = '1';
+            }
+            if (event.target.matches('.invoice-qty,.invoice-price')) updateAmount(event.target.closest('tr'));
+        });
+
+        const saveCustomerPricesButton = document.getElementById('saveCustomerPrices');
+        const saveCustomerPricesStatus = document.getElementById('customerPriceSaveStatus');
+        const customerPriceKey = item => `${item.product_id}|${String(item.u_m || '').trim().toLocaleLowerCase()}`;
+        saveCustomerPricesButton?.addEventListener('click', async () => {
+            if (saveCustomerPricesButton.disabled) return;
+            const rows = [...tbody.rows];
+            const items = [];
+            const grouped = new Map();
+            const changes = [];
+            for (const [index, row] of rows.entries()) {
+                const option = selectedProduct(row);
+                const productId = option?.value || '';
+                const unit = row.querySelector('.invoice-unit')?.value.trim() || '';
+                const price = priceField(row)?.value.trim() || '';
+                if (!productId && !price) continue;
+                if (!productId) {
+                    saveCustomerPricesStatus.textContent = `Line ${index + 1}: select a product before saving its customer price.`;
+                    return;
+                }
+                const priceInput = priceField(row);
+                const parsedPrice = price === '' ? null : window.parseMoneyValue(price);
+                if (price !== '' && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
+                    saveCustomerPricesStatus.textContent = `Line ${index + 1}: enter a valid non-negative unit price.`;
+                    priceInput?.focus();
+                    return;
+                }
+                const item = {
+                    line_index: index,
+                    product_id: Number(productId),
+                    u_m: unit,
+                    price_each: price,
+                    expected_version: Number(priceInput?.dataset.customerPriceVersion || 0),
+                };
+                items.push(item);
+                if (price === '') continue;
+                const key = customerPriceKey(item);
+                const canonical = parsedPrice.toFixed(2);
+                if (grouped.has(key) && grouped.get(key).price_each !== canonical) {
+                    saveCustomerPricesStatus.textContent = `Conflicting prices appear on multiple lines for ${option.textContent.trim()} / ${unit}. Correct the lines before saving.`;
+                    return;
+                }
+                grouped.set(key, {
+                    price_each: canonical,
+                    expected_version: item.expected_version
+                });
+                const savedPrice = priceInput?.dataset.customerSavedPrice || '';
+                if (savedPrice === '' || Number(savedPrice).toFixed(2) !== canonical) {
+                    changes.push(`${option.textContent.trim()} / ${unit}: ${savedPrice === '' ? 'No saved price' : savedPrice} → ${canonical}`);
+                }
+            }
+            if (!items.some(item => item.price_each !== '')) {
+                saveCustomerPricesStatus.textContent = 'Enter at least one unit price. Blank prices are not saved.';
+                return;
+            }
+            if (changes.length === 0) {
+                saveCustomerPricesStatus.textContent = 'No customer prices changed; no records were rewritten.';
+                return;
+            }
+            if (!window.confirm(`Review customer price changes for ${customer.selectedOptions[0]?.textContent.trim() || 'the selected customer'}:\n\n${changes.join('\n')}\n\nSave these customer prices? The current invoice will not be saved or finalized.`)) return;
+
+            const payload = new URLSearchParams();
+            payload.set('_csrf', csrf);
+            payload.set('invoice_id', invoiceId);
+            payload.set('withdrawal_no', document.querySelector('input[name="withdrawal_no"]')?.value || '');
+            payload.set('customer_id', customer.value);
+            payload.set('items_json', JSON.stringify(items));
+            saveCustomerPricesButton.disabled = true;
+            saveCustomerPricesStatus.textContent = 'Saving customer prices…';
+            try {
+                const response = await fetch('<?= e(APP_BASE_URL) ?>/backend/controllers/customer_prices_save.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        Accept: 'application/json'
+                    },
+                    body: payload.toString()
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Customer prices were not saved.');
+                for (const saved of result.items || []) {
+                    const key = customerPriceKey(saved);
+                    rows.forEach(row => {
+                        const option = selectedProduct(row);
+                        const unit = row.querySelector('.invoice-unit')?.value || '';
+                        if (option?.value && customerPriceKey({
+                                product_id: Number(option.value),
+                                u_m: unit
+                            }) === key) {
+                            const input = priceField(row);
+                            if (!input) return;
+                            input.dataset.customerPriceVersion = String(saved.version);
+                            input.dataset.customerSavedPrice = String(saved.price_each);
+                            if (Number(window.parseMoneyValue(input.value || '')) === Number(saved.price_each)) {
+                                setPriceSource(row, 'customer', 'Customer Price (current) · Review for backdated invoices');
+                            }
+                        }
+                    });
+                }
+                const counts = result.counts || {};
+                saveCustomerPricesStatus.textContent = `Customer prices saved: ${counts.inserted || 0} new, ${counts.updated || 0} updated, ${counts.unchanged || 0} unchanged, ${counts.excluded || 0} blank or unselected lines skipped. Invoice draft and status were not changed.`;
+            } catch (error) {
+                saveCustomerPricesStatus.textContent = error instanceof Error ? error.message : 'Customer prices were not saved.';
+            } finally {
+                saveCustomerPricesButton.disabled = false;
+            }
+        });
+
         function updateAmount(row) {
             row.querySelector('.amount').value = window.formatMoneyValue(Number(row.querySelector('.invoice-qty').value || 0) * window.parseMoneyValue(row.querySelector('.invoice-price').value || 0));
             recalculateInvoiceTotal();
@@ -556,9 +972,6 @@ foreach ($lines as $ln) {
                 maximumFractionDigits: 2
             });
         }
-        tbody.addEventListener('input', event => {
-            if (event.target.matches('.invoice-qty,.invoice-price')) updateAmount(event.target.closest('tr'));
-        });
     });
 </script>
 

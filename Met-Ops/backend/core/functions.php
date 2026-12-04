@@ -64,6 +64,34 @@ function next_withdrawal_no(PDO $pdo): string
     $seq = $highest + 1;
     return $prefix . str_pad((string)$seq, 6, '0', STR_PAD_LEFT);
 }
+
+function acquire_invoice_number_lock(PDO $pdo): void
+{
+    $stmt = $pdo->prepare("SELECT GET_LOCK('metops_lf_invoice_number', 10)");
+    $stmt->execute();
+    if ((int) $stmt->fetchColumn() !== 1) throw new RuntimeException('Invoice number allocation is busy. Please try again.');
+}
+
+function release_invoice_number_lock(PDO $pdo): void
+{
+    $pdo->query("SELECT RELEASE_LOCK('metops_lf_invoice_number')");
+}
+
+function next_invoice_number(PDO $pdo): string
+{
+    $rows = $pdo->query("SELECT invoice_number FROM invoices WHERE invoice_number LIKE 'LF%' AND invoice_number IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN);
+    $max = null; $width = 0;
+    foreach ($rows as $number) {
+        if (!preg_match('/^LF([0-9]+)$/D', (string) $number, $m)) continue;
+        $value = (int) $m[1];
+        if ($max === null || $value > $max) { $max = $value; $width = strlen($m[1]); }
+    }
+    if ($max === null) throw new RuntimeException('No valid LF invoice number history exists. Enter the first LF number manually.');
+    $next = $max + 1;
+    $candidate = 'LF' . str_pad((string) $next, $width, '0', STR_PAD_LEFT);
+    $check = $pdo->prepare('SELECT 1 FROM invoices WHERE invoice_number=?');
+    while (true) { $check->execute([$candidate]); if (!$check->fetchColumn()) return $candidate; $next++; $candidate = 'LF' . str_pad((string) $next, $width, '0', STR_PAD_LEFT); }
+}
 function get_sites(PDO $pdo): array
 {
     return $pdo->query('SELECT id,site_name,active FROM sites WHERE active=1 ORDER BY site_name')->fetchAll();

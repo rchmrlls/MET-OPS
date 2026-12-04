@@ -23,6 +23,10 @@ try {
     $query->execute([$orderId]);
     $order = $query->fetch();
     if (!$order || $order['withdrawal_no'] !== $withdrawalNo) throw new RuntimeException('Sales Order draft was not found.');
+    $withdrawalState = $pdo->prepare('SELECT status FROM withdrawals WHERE id=? FOR UPDATE');
+    $withdrawalState->execute([$order['withdrawal_id']]);
+    $currentWithdrawalStatus = $withdrawalState->fetchColumn();
+    if ($currentWithdrawalStatus === 'Cancelled') throw new RuntimeException('A cancelled withdrawal cannot be changed through Sales Order processing.');
 
     $number = is_string($_POST['so_number'] ?? null) ? trim($_POST['so_number']) : '';
     if ($number === '' || mb_strlen($number) > 100) throw new RuntimeException('S.O. NO. is required and must be 100 characters or fewer.');
@@ -96,6 +100,8 @@ try {
         $product = $line['product'];
         $insert->execute([$orderId,$line['line_no'],$product['id'],$product['product_name'],$product['qb_code'],$product['qb_list_id'],$line['site_id'],$line['description'],$line['quantity'],$line['lot'],$line['u_m'],$line['rate'],$line['class'],$line['amount'],$line['status'],$line['fulfilled'],$line['expiration'],$line['tax']]);
     }
+    $pdo->prepare("UPDATE withdrawals SET status='Sales Order',updated_by=? WHERE id=? AND status NOT IN ('Cancelled','Invoiced','Invoice Preparation') AND NOT EXISTS (SELECT 1 FROM invoices WHERE invoices.withdrawal_id=? AND invoices.finalized_at IS NOT NULL)")
+        ->execute([$_SESSION['user']['id'],$order['withdrawal_id'],$order['withdrawal_id']]);
     log_activity($pdo,'SAVE_DRAFT','sales_order',$orderId,'Saved local Sales Order draft '.$number.' for withdrawal '.$withdrawalNo.' with '.count($validItems).' line(s)');
     $pdo->commit();
     flash('success','Sales Order draft saved locally. It was not sent to QuickBooks.');

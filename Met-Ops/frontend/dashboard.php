@@ -6,7 +6,8 @@ $stats = $pdo->query("SELECT
     COALESCE(SUM(status = 'Draft'), 0) AS draft,
     COALESCE(SUM(status = 'Ready for Invoicing'), 0) AS ready,
     COALESCE(SUM(status = 'Invoice Preparation'), 0) AS preparation,
-    COALESCE(SUM(status = 'Invoiced'), 0) AS invoiced
+    COALESCE(SUM(status = 'Invoiced'), 0) AS invoiced,
+    COALESCE(SUM(status = 'Sales Order'), 0) AS sales_order
     FROM withdrawals")->fetch();
 /* QuickBooks queue indicator temporarily disabled.
 $queue = (int)$pdo->query("SELECT COUNT(*) FROM qb_jobs WHERE status IN ('Queued','Processing')")->fetchColumn();
@@ -15,7 +16,7 @@ $recent = $pdo->query('SELECT w.id,w.withdrawal_no,w.form_date,w.saved_on,w.stat
 <div class="page-intro">
     <div>
         <h2>Welcome, <?= e($_SESSION['user']['name']) ?></h2>
-        <p>Live snapshot of your withdrawal and invoicing workflow.</p>
+        <p>Summary of Invoices and Withdrawals.</p>
     </div>
     <div class="toolbar"><a href="withdrawal_form.php" class="btn btn-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> New Withdrawal</a><a href="withdrawals.php" class="btn btn-light">Withdrawal Register</a></div>
 </div>

@@ -34,6 +34,10 @@ try {
     http_response_code(500);
     exit('Unable to load this invoice for printing. Please try again.');
 }
+if ($invoice['voided_at'] !== null) {
+    http_response_code(410);
+    exit('This invoice is voided and cannot be printed as an active invoice.');
+}
 if (trim((string) $invoice['invoice_number']) === '') {
     http_response_code(409);
     exit('This invoice has not been saved with an invoice number and cannot be printed.');

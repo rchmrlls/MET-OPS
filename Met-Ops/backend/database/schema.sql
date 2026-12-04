@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS products (
 CREATE TABLE IF NOT EXISTS withdrawals (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, withdrawal_no VARCHAR(40) NOT NULL UNIQUE, saved_on DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  time_received TIME NULL, pick_up_time TIME NULL, client_id BIGINT UNSIGNED NOT NULL, form_date DATE NOT NULL, po_no VARCHAR(100) NULL,
- internal_note TEXT NULL, status ENUM('Draft','Ready for Invoicing','Invoice Preparation','Invoiced','Cancelled') NOT NULL DEFAULT 'Draft',
+ internal_note TEXT NULL, status ENUM('Draft','Ready for Invoicing','Invoice Preparation','Invoiced','Sales Order','Cancelled') NOT NULL DEFAULT 'Draft',
  created_by BIGINT UNSIGNED NULL, updated_by BIGINT UNSIGNED NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
  INDEX idx_withdrawals_date(form_date), INDEX idx_withdrawals_status(status),
  CONSTRAINT fk_withdrawals_client FOREIGN KEY(client_id) REFERENCES clients(id), CONSTRAINT fk_withdrawals_created FOREIGN KEY(created_by) REFERENCES employees(id) ON DELETE SET NULL,
@@ -40,27 +40,54 @@ CREATE TABLE IF NOT EXISTS withdrawal_items (
  CONSTRAINT fk_wi_product FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS invoices (
- id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, withdrawal_id BIGINT UNSIGNED NOT NULL UNIQUE, customer_id BIGINT UNSIGNED NOT NULL, customer_name_snapshot VARCHAR(180) NULL, customer_tin_snapshot VARCHAR(40) NULL, customer_address_snapshot TEXT NULL, customer_terms_snapshot VARCHAR(100) NULL, invoice_number VARCHAR(100) NULL, invoice_date DATE NOT NULL,
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, withdrawal_id BIGINT UNSIGNED NOT NULL, source_invoice_id BIGINT UNSIGNED NULL, customer_id BIGINT UNSIGNED NOT NULL, customer_name_snapshot VARCHAR(180) NULL, customer_tin_snapshot VARCHAR(40) NULL, customer_address_snapshot TEXT NULL, customer_terms_snapshot VARCHAR(100) NULL, invoice_number VARCHAR(100) NULL, invoice_date DATE NOT NULL,
  po_no VARCHAR(100) NULL, memo TEXT NULL, status ENUM('Draft','Ready','Queued','Processing','Invoiced','Error','Uncertain Result') NOT NULL DEFAULT 'Draft',
  qb_invoice_no VARCHAR(100) NULL, qb_txn_id VARCHAR(100) NULL, submitted_by BIGINT UNSIGNED NULL, submitted_at DATETIME NULL,
+ finalized_at DATETIME NULL DEFAULT NULL, finalized_by BIGINT UNSIGNED NULL DEFAULT NULL,
+ voided_at DATETIME NULL DEFAULT NULL, voided_by BIGINT UNSIGNED NULL DEFAULT NULL, void_reason VARCHAR(500) NULL,
+ active_withdrawal_id BIGINT UNSIGNED AS (CASE WHEN voided_at IS NULL THEN withdrawal_id ELSE NULL END) PERSISTENT,
  print_vat_mode VARCHAR(20) NULL, print_discount_name VARCHAR(80) NULL, print_ewt_mode VARCHAR(20) NULL, print_subtotal DECIMAL(14,2) NULL, print_discount_amount DECIMAL(14,2) NULL, print_regular_sales DECIMAL(14,2) NULL, print_vat_amount DECIMAL(14,2) NULL, print_zero_rated_sales DECIMAL(14,2) NULL, print_non_vat_sales DECIMAL(14,2) NULL, print_withholding_amount DECIMAL(14,2) NULL, print_total_due DECIMAL(14,2) NULL,
  printed_at DATETIME NULL,
  created_by BIGINT UNSIGNED NULL, updated_by BIGINT UNSIGNED NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
- UNIQUE KEY uq_invoices_invoice_number(invoice_number),
+ UNIQUE KEY uq_invoices_invoice_number(invoice_number), UNIQUE KEY uq_invoices_active_withdrawal(active_withdrawal_id), INDEX idx_invoices_source_invoice(source_invoice_id),
  CONSTRAINT fk_invoice_withdrawal FOREIGN KEY(withdrawal_id) REFERENCES withdrawals(id), CONSTRAINT fk_invoice_customer FOREIGN KEY(customer_id) REFERENCES clients(id),
  CONSTRAINT fk_invoice_submitted FOREIGN KEY(submitted_by) REFERENCES employees(id) ON DELETE SET NULL, CONSTRAINT fk_invoice_created FOREIGN KEY(created_by) REFERENCES employees(id) ON DELETE SET NULL,
- CONSTRAINT fk_invoice_updated FOREIGN KEY(updated_by) REFERENCES employees(id) ON DELETE SET NULL
+ CONSTRAINT fk_invoice_updated FOREIGN KEY(updated_by) REFERENCES employees(id) ON DELETE SET NULL,
+ CONSTRAINT fk_invoices_finalized_by FOREIGN KEY(finalized_by) REFERENCES employees(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_invoices_voided_by FOREIGN KEY(voided_by) REFERENCES employees(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_invoices_source_invoice FOREIGN KEY(source_invoice_id) REFERENCES invoices(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS invoice_items (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, invoice_id BIGINT UNSIGNED NOT NULL, withdrawal_item_id BIGINT UNSIGNED NULL, source_type ENUM('WITHDRAWAL','ADDITIONAL') NOT NULL DEFAULT 'WITHDRAWAL', source_unit VARCHAR(10) NULL,
  product_id BIGINT UNSIGNED NULL, site_id BIGINT UNSIGNED NULL, product_name VARCHAR(255) NOT NULL, quantity BIGINT UNSIGNED NOT NULL,
  lot_number VARCHAR(100) NULL, item_code VARCHAR(100) NULL, description VARCHAR(255) NULL, u_m VARCHAR(40) NULL, price_each DECIMAL(12,2) NOT NULL DEFAULT 0,
  amount DECIMAL(14,2) NOT NULL DEFAULT 0, tax_code VARCHAR(40) NOT NULL DEFAULT 'Non', print_type VARCHAR(20) NULL, expiration_date DATE NULL,
+ price_source ENUM('mfc_entered','quickbooks_pending','quickbooks_verified','explicit_zero','unresolved') NOT NULL DEFAULT 'unresolved',
  created_by BIGINT UNSIGNED NULL, updated_by BIGINT UNSIGNED NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
  INDEX idx_invoice_items_invoice(invoice_id), CONSTRAINT fk_ii_invoice FOREIGN KEY(invoice_id) REFERENCES invoices(id) ON DELETE CASCADE,
  CONSTRAINT fk_ii_wi FOREIGN KEY(withdrawal_item_id) REFERENCES withdrawal_items(id) ON DELETE SET NULL,
  CONSTRAINT fk_ii_product FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE SET NULL, CONSTRAINT fk_ii_site FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE SET NULL,
  CONSTRAINT fk_ii_created FOREIGN KEY(created_by) REFERENCES employees(id) ON DELETE SET NULL, CONSTRAINT fk_ii_updated FOREIGN KEY(updated_by) REFERENCES employees(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS customer_product_prices (
+ id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ client_id BIGINT UNSIGNED NOT NULL,
+ product_id BIGINT UNSIGNED NOT NULL,
+ selling_unit VARCHAR(40) NOT NULL,
+ unit_price DECIMAL(12,2) NOT NULL,
+ created_by BIGINT UNSIGNED NOT NULL,
+ updated_by BIGINT UNSIGNED NOT NULL,
+ version INT UNSIGNED NOT NULL DEFAULT 1,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ UNIQUE KEY uq_customer_product_unit (client_id,product_id,selling_unit),
+ KEY idx_customer_product_prices_product (product_id),
+ KEY idx_customer_product_prices_created_by (created_by),
+ KEY idx_customer_product_prices_updated_by (updated_by),
+ CONSTRAINT fk_customer_product_prices_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_customer_product_prices_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_customer_product_prices_created FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_customer_product_prices_updated FOREIGN KEY (updated_by) REFERENCES employees(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS qb_jobs (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, invoice_id BIGINT UNSIGNED NOT NULL, request_key CHAR(36) NOT NULL UNIQUE,

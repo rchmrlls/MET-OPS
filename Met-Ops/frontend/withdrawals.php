@@ -18,16 +18,16 @@ $batchRangeValid = $batchStartValid && $batchEndValid && $batchStart <= $batchEn
 $batchDateError = $batchRangeSelected && !$batchRangeValid;
 $activeBatchStart = $batchRangeValid ? $batchStart : '';
 $activeBatchEnd = $batchRangeValid ? $batchEnd : '';
-$sql = "SELECT w.id,w.withdrawal_no,w.form_date,w.status,w.internal_note,c.client_name,COUNT(wi.id) item_count,MAX(i.status) invoice_status,MAX(i.invoice_number) invoice_number FROM withdrawals w JOIN clients c ON c.id=w.client_id LEFT JOIN withdrawal_items wi ON wi.withdrawal_id=w.id LEFT JOIN invoices i ON i.withdrawal_id=w.id WHERE (?='' OR w.withdrawal_no LIKE ? OR c.client_name LIKE ? OR w.status LIKE ? OR w.internal_note LIKE ? OR COALESCE(i.status,'') LIKE ?) AND (?='' OR w.form_date BETWEEN ? AND ?) GROUP BY w.id ORDER BY CASE WHEN ?='' THEN w.id END DESC,CASE WHEN ?<>'' THEN w.withdrawal_no END,w.id";
+$sql = "SELECT w.id,w.withdrawal_no,w.form_date,w.status,w.internal_note,c.client_name,COUNT(DISTINCT wi.id) item_count,MAX(CASE WHEN i.voided_at IS NULL THEN i.status END) invoice_status,MAX(CASE WHEN i.voided_at IS NULL THEN i.finalized_at END) invoice_finalized_at,MAX(CASE WHEN i.voided_at IS NULL THEN i.invoice_number END) invoice_number,MAX(so.status) sales_order_status FROM withdrawals w JOIN clients c ON c.id=w.client_id LEFT JOIN withdrawal_items wi ON wi.withdrawal_id=w.id LEFT JOIN invoices i ON i.withdrawal_id=w.id LEFT JOIN sales_orders so ON so.withdrawal_id=w.id WHERE (?='' OR w.withdrawal_no LIKE ? OR c.client_name LIKE ? OR w.status LIKE ? OR w.internal_note LIKE ? OR COALESCE(i.status,'') LIKE ? OR COALESCE(so.status,'') LIKE ?) AND (?='' OR w.form_date BETWEEN ? AND ?) GROUP BY w.id ORDER BY CASE WHEN ?='' THEN w.id END DESC,CASE WHEN ?<>'' THEN w.withdrawal_no END,w.id";
 $s = $pdo->prepare($sql);
 $like = '%' . $q . '%';
-$s->execute([$q, $like, $like, $like, $like, $like, $activeBatchStart, $activeBatchStart, $activeBatchEnd, $activeBatchStart, $activeBatchStart]);
+$s->execute([$q, $like, $like, $like, $like, $like, $like, $activeBatchStart, $activeBatchStart, $activeBatchEnd, $activeBatchStart, $activeBatchStart]);
 $records = $s->fetchAll();
 ?>
 <div class="page-intro">
     <div>
-        <h2>Withdrawal Register</h2>
-        <p>Live records stored in MySQL.</p>
+        <!-- <h2>Withdrawal Register</h2>
+        <p>Live records stored in MySQL.</p> -->
     </div>
 
     <div class="toolbar">
@@ -100,12 +100,13 @@ $records = $s->fetchAll();
                     <th>Item Lines</th>
                     <th>Status</th>
                     <th>Invoice Status</th>
+                    <th>Sales Order</th>
                     <th>Actions</th>
                 </tr>
             </thead>
             <tbody>
                     <?php if (!$records): ?><tr>
-                        <td colspan="<?= $batchRangeValid ? '9' : '8' ?>">
+                        <td colspan="<?= $batchRangeValid ? '10' : '9' ?>">
                             <div class="empty-state"><strong>No withdrawals found</strong>Create a withdrawal or change your search.</div>
                         </td>
                     </tr><?php endif; ?>
@@ -127,7 +128,8 @@ $records = $s->fetchAll();
                         <td><?= e(date('F d, Y', strtotime($r['form_date']))) ?></td>
                         <td><?= (int)$r['item_count'] ?></td>
                         <td><span class="status-pill <?= e(status_class($r['status'])) ?>"><?= e($r['status']) ?></span></td>
-                        <td><?php if (empty($r['invoice_status'])): ?><span class="status-pill status-muted">Not prepared</span><?php elseif (trim((string) ($r['invoice_number'] ?? '')) === ''): ?><span class="status-pill status-warning">Not saved</span><?php elseif ($r['invoice_status'] === 'Draft'): ?><span class="status-pill status-info">Saved draft</span><?php else: ?><span class="status-pill <?= e(status_class($r['invoice_status'])) ?>"><?= e($r['invoice_status']) ?></span><?php endif; ?></td>
+                        <td><?php if (empty($r['invoice_status'])): ?><span class="status-pill status-muted">Not prepared</span><?php elseif ($r['invoice_finalized_at'] !== null): ?><span class="status-pill status-success">Finalized</span><?php elseif (trim((string) ($r['invoice_number'] ?? '')) === ''): ?><span class="status-pill status-warning">Not numbered</span><?php else: ?><span class="status-pill status-info">Saved draft</span><?php endif; ?></td>
+                        <td><?php if (empty($r['sales_order_status'])): ?><span class="status-pill status-muted">Not prepared</span><?php else: ?><span class="status-pill status-info">Local draft</span><?php endif; ?></td>
 
                         <td>
                             <div class="row-actions">

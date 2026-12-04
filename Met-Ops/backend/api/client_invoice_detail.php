@@ -14,7 +14,7 @@ if (!$invoiceId || !$clientId) {
 
 try {
     $pdo = db();
-    $header = $pdo->prepare('SELECT i.id,i.invoice_number,i.invoice_date,i.po_no,i.status,i.print_total_due,i.customer_name_snapshot AS client_name,w.withdrawal_no FROM invoices i JOIN withdrawals w ON w.id=i.withdrawal_id WHERE i.id=? AND i.customer_id=? LIMIT 1');
+    $header = $pdo->prepare('SELECT i.id,i.invoice_number,i.invoice_date,i.po_no,i.status,i.finalized_at,i.voided_at,i.void_reason,i.print_total_due,i.customer_name_snapshot AS client_name,w.withdrawal_no FROM invoices i JOIN withdrawals w ON w.id=i.withdrawal_id WHERE i.id=? AND i.customer_id=? LIMIT 1');
     $header->execute([$invoiceId, $clientId]);
     $invoice = $header->fetch(PDO::FETCH_ASSOC);
     if (!$invoice) {

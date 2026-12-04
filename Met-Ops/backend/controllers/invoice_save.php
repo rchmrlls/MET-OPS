@@ -8,6 +8,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 verify_csrf();
 $pdo = db();
 $invoiceId = filter_var($_POST['invoice_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$saveAction = $_POST['save_action'] ?? 'draft';
+if (!in_array($saveAction, ['draft', 'finalize'], true)) {
+    http_response_code(400);
+    exit('Invalid invoice action.');
+}
+$finalize = $saveAction === 'finalize';
 $no = is_string($_POST['withdrawal_no'] ?? null) ? trim($_POST['withdrawal_no']) : '';
 $validDate = static function (string $value): bool {
     $d = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
@@ -17,12 +23,16 @@ $validDate = static function (string $value): bool {
 try {
     if (!$invoiceId || $no === '') throw new RuntimeException('Invoice draft was not found.');
     $pdo->beginTransaction();
-    $s = $pdo->prepare('SELECT i.*,w.withdrawal_no FROM invoices i JOIN withdrawals w ON w.id=i.withdrawal_id WHERE i.id=? FOR UPDATE');
+    $s = $pdo->prepare('SELECT i.*,w.withdrawal_no,w.status AS withdrawal_status FROM invoices i JOIN withdrawals w ON w.id=i.withdrawal_id WHERE i.id=? FOR UPDATE');
     $s->execute([$invoiceId]); $inv = $s->fetch();
     if (!$inv || $inv['withdrawal_no'] !== $no) throw new RuntimeException('Invoice draft was not found.');
+    if ($inv['finalized_at'] !== null) throw new RuntimeException('This invoice has been finalized and is read-only.');
+    if ($inv['voided_at'] !== null) throw new RuntimeException('This invoice has been voided and is read-only.');
+    if ($inv['withdrawal_status'] === 'Cancelled') throw new RuntimeException('A cancelled withdrawal cannot be invoiced.');
     if (in_array($inv['status'], ['Invoiced', 'Queued', 'Processing', 'Uncertain Result'], true)) throw new RuntimeException('This invoice is locked because it was submitted or may have been submitted to QuickBooks.');
     $invoiceNumber = is_string($_POST['invoice_number'] ?? null) ? trim($_POST['invoice_number']) : '';
     if ($invoiceNumber === '' || mb_strlen($invoiceNumber) > 100) throw new RuntimeException('Invoice Number is required and must be 100 characters or fewer.');
+    if ($invoiceNumber !== (string)($inv['invoice_number'] ?? '') && !preg_match('/^LF[0-9]+$/D', $invoiceNumber)) throw new RuntimeException('Enter an LF invoice number using the active LF plus digits format.');
     $customerId = filter_var($_POST['customer_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     $cs = $pdo->prepare('SELECT id,client_name,tin,business_address,payment_terms FROM clients WHERE id=? AND active=1');
     $cs->execute([$customerId ?: 0]);
@@ -69,6 +79,7 @@ try {
         if (!$productId && $qtyRaw === '' && $priceRaw === '') continue;
         if (!$productId) throw new RuntimeException('Select a valid product in DESCRIPTION for every invoice line.');
         if (!preg_match('/^\d{1,9}$/D', $qtyRaw) || (float)$qtyRaw <= 0) throw new RuntimeException('Quantity must be a positive whole number.');
+        if ($priceRaw === '') throw new RuntimeException('Enter a unit price for each line marked Manual Entry Required.');
         $plainPrice = preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D', $priceRaw);
         $groupedPrice = preg_match('/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/D', $priceRaw);
         if (!$plainPrice && !$groupedPrice) throw new RuntimeException('PRICE EACH must be a non-negative amount with valid comma grouping and up to two decimal places.');
@@ -159,17 +170,25 @@ try {
         $invoiceId
     ]);
     $pdo->prepare('DELETE FROM invoice_items WHERE invoice_id=?')->execute([$invoiceId]);
-    $ins = $pdo->prepare('INSERT INTO invoice_items(invoice_id,withdrawal_item_id,source_type,source_unit,product_id,site_id,product_name,quantity,lot_number,item_code,description,u_m,price_each,amount,tax_code,print_type,expiration_date,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    $ins = $pdo->prepare('INSERT INTO invoice_items(invoice_id,withdrawal_item_id,source_type,source_unit,product_id,site_id,product_name,quantity,lot_number,item_code,description,u_m,price_each,amount,tax_code,print_type,expiration_date,created_by,updated_by,price_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     foreach ($valid as $line) {
         $p = $line['product'];
         $amount = round($line['qty'] * $line['price'], 2, PHP_ROUND_HALF_UP);
-        $ins->execute([$invoiceId,$line['wi'],$line['source'],$line['source_unit'],$p['id'],$line['site'],$p['product_name'],$line['qty'],$line['lot'] ?: null,$p['qb_code'], $p['qb_description'],$p['u_m'],$line['price'],$amount,$line['tax'],$line['print_type'],$line['expiry'],$_SESSION['user']['id'],$_SESSION['user']['id']]);
+        $priceSource = $line['price'] == 0.0 ? 'explicit_zero' : 'mfc_entered';
+        $ins->execute([$invoiceId,$line['wi'],$line['source'],$line['source_unit'],$p['id'],$line['site'],$p['product_name'],$line['qty'],$line['lot'] ?: null,$p['qb_code'], $p['qb_description'],$line['um'],$line['price'],$amount,$line['tax'],$line['print_type'],$line['expiry'],$_SESSION['user']['id'],$_SESSION['user']['id'],$priceSource]);
     }
-    log_activity($pdo,'SAVE_DRAFT','invoice',$invoiceId,'Saved invoice draft for '.$no.' with '.count($valid).' line(s)');
-    $pdo->commit(); flash('success','Invoice draft saved. The source withdrawal was not changed.');
+    if ($finalize) {
+        $finalizeStmt = $pdo->prepare('UPDATE invoices SET finalized_at=NOW(), finalized_by=?, updated_by=? WHERE id=? AND finalized_at IS NULL');
+        $finalizeStmt->execute([$_SESSION['user']['id'], $_SESSION['user']['id'], $invoiceId]);
+        if ($finalizeStmt->rowCount() !== 1) throw new RuntimeException('This invoice was already finalized.');
+        $pdo->prepare("UPDATE withdrawals SET status='Invoiced',updated_by=? WHERE id=? AND status<>'Cancelled'")
+            ->execute([$_SESSION['user']['id'], $inv['withdrawal_id']]);
+    }
+    log_activity($pdo,$finalize ? 'FINALIZE_INVOICE' : 'SAVE_DRAFT','invoice',$invoiceId,($finalize ? 'Finalized' : 'Saved draft for').' '.$no.' with '.count($valid).' line(s)');
+    $pdo->commit(); flash('success',$finalize ? 'Invoice finalized. Ordinary editing is now locked.' : 'Invoice draft saved.');
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
-    $message = $e instanceof PDOException ? 'Unable to save invoice draft. Check the invoice number and database connection.' : $e->getMessage();
+    $message = $e instanceof PDOException && str_contains($e->getMessage(), '1062') ? 'That invoice number is already assigned. Enter a different LF number.' : ($e instanceof PDOException ? 'Unable to save invoice draft. Check the invoice number and database connection.' : $e->getMessage());
     flash('danger',$message);
 }
 header('Location: ' . APP_BASE_URL . '/frontend/invoice_preparation.php?withdrawal_no=' . rawurlencode($no)); exit;
