@@ -1,0 +1,12 @@
+Field,Excel X (pt),Excel Y top (pt),Web X (pt),Web Y top (pt),Delta X (pt),Delta Y (pt),Maximum origin deviation (mm),Notes
+Customer name,152.25,135.75,152.25,135.75,0,0,0,Text width differs about 1.5 pt
+DR number,NOT PRINTED,NOT PRINTED,NOT PRINTED,NOT PRINTED,NOT TESTED,NOT TESTED,NOT TESTED,Workbook PrintForm has no cell/formula linked to Input Form G1; manual input retained in preview only
+DR date,299.25,135.75,300,135.75,0.75,0,0.265,Excel and web use mm/dd/yyyy
+TIN,91.5,153.75,91.5,153.75,0,0,0,Corrected merged span B10:C10; rendered width differs about 2.25 pt
+Address,58.5,165,59.25,165,0.75,0,0.265,Long content may wrap differently due font metrics
+P.O.H. value,308.25,168.75,308.25,168.75,0,0,0,Excel test input inherited value 1284429; rendered width differs about 3 pt
+Req No,57.75,189.75,58.5,189.75,0.75,0,0.265,Web maps to linked withdrawal number
+First item quantity,31.5,228,30.75,228,-0.75,0,0.265,Right/center glyph bounds vary with value width
+First item description,156.75,228,156.75,228,0,0,0,SHORT TEST ITEM
+Last item quantity,28.5,508.5,27.75,507.75,-0.75,-0.75,0.375,21
+Last item description,156.75,508.5,156.75,507.75,0,-0.75,0.265,End position is 385.5 pt in both renders

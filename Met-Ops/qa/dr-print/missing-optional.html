@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Delivery Receipt - Sales Order QA-SO-2026-1202 | MET-OPS QA</title>
+    <style>
+        @page { size: Letter portrait; margin: 7.5pt 6.12245pt 11.25pt 9pt; }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; padding: 0; color: #000; font-family: Calibri, Arial, sans-serif; }
+        body { background: #e9edf2; font-size: 11pt; }
+        .actions { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; padding: 12px; background: #fff; border-bottom: 1px solid #d5dbe3; font: 14px Arial, sans-serif; }
+        .actions a, .actions button, .actions input { border: 1px solid #8794a5; border-radius: 4px; background: #fff; color: #172334; padding: 7px 10px; font: inherit; }
+        .actions button { cursor: pointer; }
+        .actions label { display: flex; align-items: center; gap: 5px; }
+        .print-page { width: 8.5in; height: 11in; margin: 18px auto; padding: 7.5pt 6.12245pt 11.25pt 9pt; background: #fff; box-shadow: 0 2px 12px #16283d26; page-break-after: always; break-after: page; overflow: hidden; }
+        .print-page:last-of-type { page-break-after: auto; break-after: auto; }
+        .sheet { width: 337.5pt; height: 583.5pt; display: grid; grid-template-columns: 46.35pt 73.35pt 24.75pt 90.9pt 49.5pt 52.65pt; grid-template-rows: 15.000pt 15.000pt 15.000pt 15.000pt 15.000pt 15.000pt 13.500pt 15.000pt 21.750pt 12.750pt 21.750pt 18.000pt 9.000pt 15.000pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 14.020pt 15.000pt 15.000pt 15.000pt; align-content: start; overflow: visible; font-size: 6.6pt; line-height: 1; }
+        .cell { display: flex; min-width: 0; overflow: visible; padding: 0 2.25pt 0 2.25pt; font-family: Calibri, Arial, sans-serif; font-weight: 400; }
+        /* Match Excel's narrow column geometry while retaining its wider character advance in browser text rendering. */
+        .cell-text { display: block; width: 100%; transform: scaleX(1.666667); transform-origin: left top; overflow: visible; white-space: nowrap; font-size: 6.6pt; line-height: 15pt; }
+        .text-right { text-align: right; transform-origin: right top; }
+        .text-center { text-align: center; transform-origin: center top; }
+        .text-wrap { white-space: normal; line-height: 12pt; }
+        .address { width: 60%; }
+        .vertical-center { align-items: center; }
+        .vertical-bottom { align-items: flex-end; }
+        .font-9 { font-size: 5.4pt; line-height: 12pt; }
+        .font-10 { font-size: 6pt; line-height: 15pt; }
+        .font-11 { font-size: 6.6pt; line-height: 16.5pt; }
+        .customer-name { position: relative; left: -1.5pt; }
+        .tin { position: relative; left: 2.25pt; }
+        .po-h { position: relative; left: 1.5pt; top: -0.75pt; }
+        .page-warning { max-width: 900px; margin: 12px auto; padding: 10px 12px; border: 1px solid #f0c36d; background: #fff8e6; color: #664d03; font: 14px Arial, sans-serif; }
+        @media print {
+            html, body { width: auto; height: auto; background: #fff !important; }
+            .actions, .page-warning { display: none !important; }
+            .print-page { width: auto; height: auto; margin: 0; padding: 0; box-shadow: none; overflow: visible; }
+            .sheet, .cell { break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
+    </style>
+</head>
+<body>
+    <form class="actions" method="get">
+        <a href="sales_order_preparation.php?withdrawal_no=QA-PO-1202">Back to Sales Order</a>
+        <span>Delivery Receipt - Sales Order QA-SO-2026-1202</span>
+        <input type="hidden" name="sales_order_id" value="1">
+        <label>DR No. <input name="dr_no" maxlength="100" value="QA-DR-2026-1202"></label>
+        <label>Date <input type="date" name="dr_date" value="2026-12-02"></label>
+        <button type="submit">Preview</button>
+        <button type="button" onclick="window.print()">Print / Save as PDF</button>
+    </form>
+    
+                    <main class="print-page" aria-label="Delivery Receipt page 1">
+            <section class="sheet">
+                                                                                    <div class="cell vertical-center" style="grid-row:9;grid-column:6 / span 1"><span class="cell-text font-9 text-center vertical-center">12/02/2026</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:11;grid-column:6 / span 1"><span class="cell-text font-11 text-right vertical-center po-h">1284429</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:12;grid-column:2 / span 1"><span class="cell-text font-10 vertical-center">QA-PO-1202</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:15;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">1</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:15;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:15;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">SHORT TEST ITEM</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:16;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">2</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:16;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:16;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 2 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:17;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">3</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:17;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:17;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 3 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:18;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">4</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:18;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:18;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 4 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:19;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">5</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:19;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:19;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 5 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:20;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">6</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:20;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:20;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 6 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:21;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">7</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:21;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:21;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 7 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:22;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">8</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:22;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:22;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 8 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:23;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">9</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:23;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:23;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 9 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:24;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">10</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:24;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:24;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 10 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:25;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">11</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:25;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:25;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 11 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:26;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">12</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:26;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:26;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 12 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:27;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">13</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:27;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:27;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 13 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:28;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">14</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:28;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:28;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 14 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:29;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">15</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:29;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:29;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 15 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:30;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">16</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:30;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:30;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 16 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:31;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">17</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:31;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:31;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 17 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:32;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">18</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:32;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:32;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 18 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:33;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">19</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:33;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:33;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 19 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:34;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">20</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:34;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:34;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">QA ITEM 20 MEDIUM DESCRIPTION</span></div>
+                                                                                                        <div class="cell vertical-center" style="grid-row:35;grid-column:1 / span 1"><span class="cell-text font-11 text-center vertical-center">21</span></div>
+                                                                    <div class="cell vertical-center" style="grid-row:35;grid-column:2 / span 1"><span class="cell-text font-11 text-center vertical-center">CS</span></div>
+                                                                    <div class="cell vertical-bottom" style="grid-row:35;grid-column:4 / span 1"><span class="cell-text font-11 vertical-bottom">LAST ROW LONG DESCRIPTION FOR ALIGNMENT QA</span></div>
+                                                </section>
+        </main>
+    </body>
+</html>
