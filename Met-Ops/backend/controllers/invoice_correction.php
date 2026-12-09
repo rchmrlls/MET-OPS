@@ -5,6 +5,7 @@ require_admin();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('POST required.'); }
 verify_csrf();
 $pdo = db();
+$hasLockVersion = database_column_exists($pdo, 'invoices', 'lock_version');
 $invoiceId = filter_var($_POST['invoice_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $action = $_POST['action'] ?? '';
 $reason = trim(is_string($_POST['void_reason'] ?? null) ? $_POST['void_reason'] : '');
@@ -17,12 +18,15 @@ try {
     $q=$pdo->prepare('SELECT i.*,w.withdrawal_no,w.status AS withdrawal_status FROM invoices i JOIN withdrawals w ON w.id=i.withdrawal_id WHERE i.id=? FOR UPDATE');
     $q->execute([$invoiceId]); $source=$q->fetch();
     if (!$source) throw new RuntimeException('Invoice not found.');
+    $postedVersion = filter_var($_POST['lock_version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if ($hasLockVersion && (!$postedVersion || $postedVersion !== (int)$source['lock_version'])) throw new RuntimeException('This transaction has been updated by another employee. Reload the latest version and review your changes before saving again.');
     $no=(string)$source['withdrawal_no'];
     if ($source['withdrawal_status']==='Cancelled') throw new RuntimeException('A cancelled withdrawal cannot be corrected.');
     if ($action==='copy' && $source['voided_at']===null) throw new RuntimeException('Void the active invoice before creating its replacement copy.');
     if (in_array($action,['void','void_copy'],true) && ($source['finalized_at']===null || $source['voided_at']!==null)) throw new RuntimeException('Only a finalized, not-yet-voided invoice can be voided.');
     if (in_array($action,['void','void_copy'],true)) {
-        $u=$pdo->prepare('UPDATE invoices SET voided_at=NOW(),voided_by=?,void_reason=? WHERE id=? AND voided_at IS NULL AND finalized_at IS NOT NULL');
+        $versionUpdate = $hasLockVersion ? ',lock_version=lock_version+1' : '';
+        $u=$pdo->prepare('UPDATE invoices SET voided_at=NOW(),voided_by=?,void_reason=?'.$versionUpdate.' WHERE id=? AND voided_at IS NULL AND finalized_at IS NOT NULL');
         $u->execute([$_SESSION['user']['id'],$reason,$invoiceId]);
         if ($u->rowCount()!==1) throw new RuntimeException('The invoice state changed. Reload and try again.');
     }

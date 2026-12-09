@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS invoices (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, withdrawal_id BIGINT UNSIGNED NOT NULL, source_invoice_id BIGINT UNSIGNED NULL, customer_id BIGINT UNSIGNED NOT NULL, customer_name_snapshot VARCHAR(180) NULL, customer_tin_snapshot VARCHAR(40) NULL, customer_address_snapshot TEXT NULL, customer_terms_snapshot VARCHAR(100) NULL, invoice_number VARCHAR(100) NULL, invoice_date DATE NOT NULL,
  po_no VARCHAR(100) NULL, memo TEXT NULL, status ENUM('Draft','Ready','Queued','Processing','Invoiced','Error','Uncertain Result') NOT NULL DEFAULT 'Draft',
  qb_invoice_no VARCHAR(100) NULL, qb_txn_id VARCHAR(100) NULL, submitted_by BIGINT UNSIGNED NULL, submitted_at DATETIME NULL,
- finalized_at DATETIME NULL DEFAULT NULL, finalized_by BIGINT UNSIGNED NULL DEFAULT NULL,
+ finalized_at DATETIME NULL DEFAULT NULL, finalized_by BIGINT UNSIGNED NULL DEFAULT NULL, lock_version INT UNSIGNED NOT NULL DEFAULT 1,
  voided_at DATETIME NULL DEFAULT NULL, voided_by BIGINT UNSIGNED NULL DEFAULT NULL, void_reason VARCHAR(500) NULL,
  active_withdrawal_id BIGINT UNSIGNED AS (CASE WHEN voided_at IS NULL THEN withdrawal_id ELSE NULL END) PERSISTENT,
  print_vat_mode VARCHAR(20) NULL, print_discount_name VARCHAR(80) NULL, print_ewt_mode VARCHAR(20) NULL, print_subtotal DECIMAL(14,2) NULL, print_discount_amount DECIMAL(14,2) NULL, print_regular_sales DECIMAL(14,2) NULL, print_vat_amount DECIMAL(14,2) NULL, print_zero_rated_sales DECIMAL(14,2) NULL, print_non_vat_sales DECIMAL(14,2) NULL, print_withholding_amount DECIMAL(14,2) NULL, print_total_due DECIMAL(14,2) NULL,
@@ -68,6 +68,33 @@ CREATE TABLE IF NOT EXISTS invoice_items (
  CONSTRAINT fk_ii_wi FOREIGN KEY(withdrawal_item_id) REFERENCES withdrawal_items(id) ON DELETE SET NULL,
  CONSTRAINT fk_ii_product FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE SET NULL, CONSTRAINT fk_ii_site FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE SET NULL,
  CONSTRAINT fk_ii_created FOREIGN KEY(created_by) REFERENCES employees(id) ON DELETE SET NULL, CONSTRAINT fk_ii_updated FOREIGN KEY(updated_by) REFERENCES employees(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS sales_orders (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, withdrawal_id BIGINT UNSIGNED NOT NULL UNIQUE,
+ customer_id BIGINT UNSIGNED NOT NULL, qb_customer_list_id VARCHAR(100) NULL, so_number VARCHAR(100) NULL,
+ sales_order_date DATE NOT NULL, po_no VARCHAR(100) NULL, memo TEXT NULL,
+ status ENUM('Draft','Finalized') NOT NULL DEFAULT 'Draft', finalized_at DATETIME NULL, finalized_by BIGINT UNSIGNED NULL,
+ lock_version INT UNSIGNED NOT NULL DEFAULT 1, created_by BIGINT UNSIGNED NULL, updated_by BIGINT UNSIGNED NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
+ UNIQUE KEY uq_sales_orders_so_number (so_number),
+ CONSTRAINT fk_sales_orders_withdrawal FOREIGN KEY (withdrawal_id) REFERENCES withdrawals(id),
+ CONSTRAINT fk_sales_orders_customer FOREIGN KEY (customer_id) REFERENCES clients(id),
+ CONSTRAINT fk_sales_orders_created FOREIGN KEY (created_by) REFERENCES employees(id) ON DELETE SET NULL,
+ CONSTRAINT fk_sales_orders_updated FOREIGN KEY (updated_by) REFERENCES employees(id) ON DELETE SET NULL,
+ CONSTRAINT fk_sales_orders_finalized_by FOREIGN KEY (finalized_by) REFERENCES employees(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS sales_order_items (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, sales_order_id BIGINT UNSIGNED NOT NULL, line_no SMALLINT UNSIGNED NOT NULL,
+ product_id BIGINT UNSIGNED NULL, item_name VARCHAR(255) NOT NULL, item_code VARCHAR(100) NULL, qb_item_list_id VARCHAR(100) NULL,
+ site_id BIGINT UNSIGNED NULL, description VARCHAR(255) NOT NULL, ordered_quantity BIGINT UNSIGNED NOT NULL,
+ source_unit VARCHAR(10) NULL, source_quantity BIGINT UNSIGNED NULL, conversion_factor INT UNSIGNED NULL,
+ lot_number VARCHAR(100) NULL, u_m VARCHAR(40) NULL, rate DECIMAL(12,2) NULL, class_name VARCHAR(100) NULL,
+ amount DECIMAL(14,2) NOT NULL, line_status VARCHAR(40) NULL, fulfilled_quantity BIGINT UNSIGNED NULL,
+ expiration_date DATE NULL, tax_code VARCHAR(40) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uq_sales_order_line (sales_order_id,line_no),
+ CONSTRAINT fk_soi_sales_order FOREIGN KEY (sales_order_id) REFERENCES sales_orders(id) ON DELETE CASCADE,
+ CONSTRAINT fk_soi_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
+ CONSTRAINT fk_soi_site FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS customer_product_prices (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

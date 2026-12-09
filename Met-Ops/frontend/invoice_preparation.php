@@ -246,6 +246,7 @@ foreach ($lines as $ln) {
     id="invoiceForm">
     <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="invoice_id" value="<?= (int) $inv['id'] ?>">
+    <input type="hidden" name="lock_version" value="<?= (int) ($inv['lock_version'] ?? 1) ?>">
     <input type="hidden" name="withdrawal_no" value="<?= e($no) ?>">
     <input type="hidden" name="save_action" value="draft" data-save-action>
 

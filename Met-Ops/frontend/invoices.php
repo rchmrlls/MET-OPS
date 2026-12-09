@@ -144,7 +144,7 @@ require __DIR__ . '/includes/layout_start.php';
                                 <?php endif; ?>
                                 <?php if (($_SESSION['user']['role'] ?? '') === 'Admin'): ?>
                                     <form method="post" action="<?= e(APP_BASE_URL) ?>/backend/controllers/invoice_correction.php" class="d-inline">
-                                        <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="invoice_id" value="<?= (int)$invoice['id'] ?>">
+                                        <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="invoice_id" value="<?= (int)$invoice['id'] ?>"><input type="hidden" name="lock_version" value="<?= (int)($invoice['lock_version'] ?? 1) ?>">
                                         <?php if ($invoice['voided_at'] !== null): ?>
                                             <button class="btn btn-sm btn-outline-secondary" name="action" value="copy" type="submit">Create Copy</button>
                                         <?php elseif ($invoice['finalized_at'] !== null): ?>

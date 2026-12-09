@@ -7,6 +7,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 verify_csrf();
 $pdo = db();
+$hasLockVersion = database_column_exists($pdo, 'invoices', 'lock_version');
 $invoiceId = filter_var($_POST['invoice_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $saveAction = $_POST['save_action'] ?? 'draft';
 if (!in_array($saveAction, ['draft', 'finalize'], true)) {
@@ -26,6 +27,8 @@ try {
     $s = $pdo->prepare('SELECT i.*,w.withdrawal_no,w.status AS withdrawal_status FROM invoices i JOIN withdrawals w ON w.id=i.withdrawal_id WHERE i.id=? FOR UPDATE');
     $s->execute([$invoiceId]); $inv = $s->fetch();
     if (!$inv || $inv['withdrawal_no'] !== $no) throw new RuntimeException('Invoice draft was not found.');
+    $postedVersion = filter_var($_POST['lock_version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if ($hasLockVersion && (!$postedVersion || $postedVersion !== (int)$inv['lock_version'])) throw new RuntimeException('This transaction has been updated by another employee. Reload the latest version and review your changes before saving again.');
     if ($inv['finalized_at'] !== null) throw new RuntimeException('This invoice has been finalized and is read-only.');
     if ($inv['voided_at'] !== null) throw new RuntimeException('This invoice has been voided and is read-only.');
     if ($inv['withdrawal_status'] === 'Cancelled') throw new RuntimeException('A cancelled withdrawal cannot be invoiced.');
@@ -143,7 +146,7 @@ try {
          customer_address_snapshot=?,customer_terms_snapshot=?,invoice_number=?,invoice_date=?,
          po_no=?,memo=?,print_vat_mode=?,print_discount_name=?,print_ewt_mode=?,print_subtotal=?,
          print_discount_amount=?,print_regular_sales=?,print_vat_amount=?,print_zero_rated_sales=?,
-         print_non_vat_sales=?,print_withholding_amount=?,print_total_due=?,status="Draft",updated_by=?
+         print_non_vat_sales=?,print_withholding_amount=?,print_total_due=?,status="Draft",updated_by=?' . ($hasLockVersion ? ',lock_version=lock_version+1' : '') . '
          WHERE id=?'
     )->execute([
         $customerId,

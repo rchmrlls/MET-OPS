@@ -659,7 +659,7 @@ $itemCount = count($items);
                         <td class="product-cell">
                             <?php if ($item !== null): ?>
 
-                                <?= e(($item['ht_description'] ?: ($item['product_name'] ?? '')) . (!empty($item['ht_code']) ? ' (' . $item['ht_code'] . ')' : '')) ?>
+                                <?= e(($item['ht_description'] ?: ($item['product_name'] ?? '')) . (($item['unit'] ?? 'box') !== 'packs' && !empty($item['ht_code']) ? ' (' . $item['ht_code'] . ')' : '')) ?>
 
                             <?php elseif ($isMarker): ?>
 

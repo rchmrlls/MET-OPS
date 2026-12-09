@@ -2,6 +2,7 @@
 declare(strict_types=1);
 $page_title = 'Sales Order Preparation';
 require __DIR__ . '/includes/layout_start.php';
+require_once __DIR__ . '/../backend/core/invoice_pricing.php';
 $pdo = db();
 $withdrawalNo = trim((string)($_GET['withdrawal_no'] ?? ''));
 $source = $pdo->prepare('SELECT w.*, c.client_name, c.qb_list_id AS qb_customer_list_id FROM withdrawals w JOIN clients c ON c.id=w.client_id WHERE w.withdrawal_no=? LIMIT 1');
@@ -24,16 +25,22 @@ try {
         $insert = $pdo->prepare('INSERT INTO sales_orders(withdrawal_id,customer_id,qb_customer_list_id,sales_order_date,po_no,status,created_by,updated_by) VALUES(?,?,?,?,?,"Draft",?,?)');
         $insert->execute([$withdrawal['id'], $withdrawal['client_id'], $withdrawal['qb_customer_list_id'], $withdrawal['form_date'], $withdrawal['po_no'], $_SESSION['user']['id'], $_SESSION['user']['id']]);
         $orderId = (int)$pdo->lastInsertId();
-        $copy = $pdo->prepare('SELECT wi.*,p.product_name AS master_name,p.qb_code,p.qb_list_id,p.qb_description,p.ht_description AS master_ht_description,p.u_m,p.default_price FROM withdrawal_items wi LEFT JOIN products p ON p.id=wi.product_id WHERE wi.withdrawal_id=? ORDER BY wi.line_no');
+        $copy = $pdo->prepare('SELECT wi.*,p.product_name AS master_name,p.qb_code,p.qb_list_id,p.qb_description,p.ht_description AS master_ht_description,p.u_m,p.packs_per_box FROM withdrawal_items wi LEFT JOIN products p ON p.id=wi.product_id WHERE wi.withdrawal_id=? ORDER BY wi.line_no');
         $copy->execute([$withdrawal['id']]);
-        $insertLine = $pdo->prepare('INSERT INTO sales_order_items(sales_order_id,line_no,product_id,item_name,item_code,qb_item_list_id,site_id,description,ordered_quantity,lot_number,u_m,rate,class_name,amount,line_status,fulfilled_quantity,expiration_date,tax_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-        foreach ($copy->fetchAll() as $index => $line) {
-            $quantity = (int)$line['quantity'];
-            $rate = $line['default_price'] === null ? null : (float)$line['default_price'];
+        $sourceLines = $copy->fetchAll();
+        $resolvedPrices = invoice_pricing_resolve_latest($pdo, (int)$withdrawal['client_id'], (string)$withdrawal['form_date'], $sourceLines);
+        $insertLine = $pdo->prepare('INSERT INTO sales_order_items(sales_order_id,line_no,product_id,item_name,item_code,qb_item_list_id,site_id,description,ordered_quantity,source_unit,source_quantity,conversion_factor,lot_number,u_m,rate,class_name,amount,line_status,fulfilled_quantity,expiration_date,tax_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        foreach ($sourceLines as $index => $line) {
+            $sourceQuantity = (int)$line['quantity'];
+            $sourceUnit = ($line['unit'] ?? 'box') === 'packs' ? 'packs' : 'box';
+            $factor = (int)($line['packs_per_box'] ?? 0);
+            $quantity = $sourceUnit === 'packs' ? $sourceQuantity : ($factor > 0 && $sourceQuantity <= intdiv(999999999, $factor) ? $sourceQuantity * $factor : $sourceQuantity);
+            $resolved = invoice_pricing_for_line($resolvedPrices, $line['product_id'] ?? null, $line['u_m'] ?? null);
+            $rate = $resolved === null ? null : (float)$resolved['price_each'];
             $description = trim((string)($line['qb_description'] ?? ''));
             if ($description === '') $description = trim((string)($line['ht_description'] ?? $line['master_ht_description'] ?? $line['master_name'] ?? $line['product_name']));
             $itemName = (string)($line['master_name'] ?: $line['product_name']);
-            $insertLine->execute([$orderId, $index + 1, $line['product_id'], $itemName, $line['qb_code'], $line['qb_list_id'], null, $description, $quantity, null, $line['u_m'], $rate, null, round($quantity * (float)$rate, 2, PHP_ROUND_HALF_UP), null, null, null, null]);
+            $insertLine->execute([$orderId, $index + 1, $line['product_id'], $itemName, $line['qb_code'], $line['qb_list_id'], null, $description, $quantity, $sourceUnit, $sourceQuantity, $factor > 0 ? $factor : null, null, $line['u_m'], $rate, null, round($quantity * (float)$rate, 2, PHP_ROUND_HALF_UP), null, null, null, null]);
         }
         $find = $pdo->prepare('SELECT * FROM sales_orders WHERE id=?');
         $find->execute([$orderId]);
@@ -92,11 +99,12 @@ $total = array_sum(array_map(static fn(array $line): float => (float)$line['amou
 <form method="post" action="<?= e(APP_BASE_URL) ?>/backend/controllers/sales_order_save.php" id="salesOrderForm">
     <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="sales_order_id" value="<?= (int)$order['id'] ?>">
+    <input type="hidden" name="lock_version" value="<?= (int)($order['lock_version'] ?? 1) ?>">
     <input type="hidden" name="withdrawal_no" value="<?= e($withdrawalNo) ?>">
     <section class="panel mb-4">
         <div class="panel-header"><div><h3>Sales Order Header</h3><p>Source withdrawal <?= e($withdrawalNo) ?></p></div></div>
         <div class="panel-body row g-3">
-            <div class="col-md-4"><label class="form-label" for="soNumber">S.O. NO. <span class="required-mark">*</span></label><input class="form-control" id="soNumber" name="so_number" maxlength="100" value="<?= e($order['so_number'] ?? '') ?>" required></div>
+            <div class="col-md-4"><label class="form-label" for="soNumber">S.O. NO.</label><input class="form-control" id="soNumber" name="so_number" maxlength="100" value="<?= e($order['so_number'] ?? '') ?>" placeholder="Assigned when numbering is configured"></div>
             <div class="col-md-4"><label class="form-label" for="soCustomer">Customer Name <span class="required-mark">*</span></label><select class="form-select" id="soCustomer" name="customer_id" required><?php foreach ($customers as $customer): ?><option value="<?= (int)$customer['id'] ?>" <?= (int)$order['customer_id'] === (int)$customer['id'] ? 'selected' : '' ?>><?= e($customer['client_name']) ?></option><?php endforeach; ?></select></div>
             <div class="col-md-4"><label class="form-label" for="soDate">Sales Order Date <span class="required-mark">*</span></label><input class="form-control" id="soDate" type="date" name="sales_order_date" value="<?= e($order['sales_order_date']) ?>" required></div>
             <div class="col-md-6"><label class="form-label" for="soPo">PO NO.</label><input class="form-control" id="soPo" name="po_no" maxlength="100" value="<?= e($order['po_no'] ?? '') ?>"></div>
@@ -113,7 +121,7 @@ $total = array_sum(array_map(static fn(array $line): float => (float)$line['amou
                 <?php if (!$lines): $lines = [[ 'product_id'=>'', 'description'=>'', 'site_id'=>'', 'ordered_quantity'=>'1', 'lot_number'=>'', 'u_m'=>'', 'rate'=>null, 'class_name'=>'', 'amount'=>0, 'line_status'=>'', 'fulfilled_quantity'=>'', 'expiration_date'=>'', 'tax_code'=>'' ]]; endif; ?>
                 <?php foreach ($lines as $index => $line): ?>
                     <tr data-line-row>
-                        <td><div class="sales-order-item-cell"><select class="form-select form-select-sm so-item" name="items[<?= $index ?>][product_id]" aria-label="Line <?= $index + 1 ?> item" required><option value="">Select item</option><?php foreach ($products as $product): ?><option value="<?= (int)$product['id'] ?>" data-description="<?= e($product['qb_description'] ?? '') ?>" data-unit="<?= e($product['u_m'] ?? '') ?>" data-rate="<?= e($product['default_price'] ?? '') ?>" <?= (int)$line['product_id'] === (int)$product['id'] ? 'selected' : '' ?>><?= e($product['product_name']) ?></option><?php endforeach; ?></select><button type="button" class="btn btn-outline-danger btn-sm remove-sales-order-line" aria-label="Remove line <?= $index + 1 ?>">&times;</button></div></td>
+                        <td><input type="hidden" name="items[<?= $index ?>][source_unit]" value="<?= e($line['source_unit'] ?? '') ?>"><input type="hidden" name="items[<?= $index ?>][source_quantity]" value="<?= e($line['source_quantity'] ?? '') ?>"><input type="hidden" name="items[<?= $index ?>][conversion_factor]" value="<?= e($line['conversion_factor'] ?? '') ?>"><div class="sales-order-item-cell"><select class="form-select form-select-sm so-item" name="items[<?= $index ?>][product_id]" aria-label="Line <?= $index + 1 ?> item" required><option value="">Select item</option><?php foreach ($products as $product): ?><option value="<?= (int)$product['id'] ?>" data-description="<?= e($product['qb_description'] ?? '') ?>" data-unit="<?= e($product['u_m'] ?? '') ?>" data-rate="" <?= (int)$line['product_id'] === (int)$product['id'] ? 'selected' : '' ?>><?= e($product['product_name']) ?></option><?php endforeach; ?></select><button type="button" class="btn btn-outline-danger btn-sm remove-sales-order-line" aria-label="Remove line <?= $index + 1 ?>">&times;</button></div></td>
                         <td><input class="form-control form-control-sm" name="items[<?= $index ?>][description]" maxlength="255" aria-label="Line <?= $index + 1 ?> description" value="<?= e($line['description']) ?>" required></td>
                         <td><select class="form-select form-select-sm" name="items[<?= $index ?>][site_id]" aria-label="Line <?= $index + 1 ?> site" required><option value="">Select site</option><?php foreach ($sites as $site): ?><option value="<?= (int)$site['id'] ?>" <?= (int)$line['site_id'] === (int)$site['id'] ? 'selected' : '' ?>><?= e($site['site_name']) ?></option><?php endforeach; ?></select></td>
                         <td><input class="form-control form-control-sm" type="number" min="1" step="1" name="items[<?= $index ?>][ordered_quantity]" aria-label="Line <?= $index + 1 ?> ordered quantity" value="<?= e($line['ordered_quantity']) ?>" required></td>
@@ -133,10 +141,10 @@ $total = array_sum(array_map(static fn(array $line): float => (float)$line['amou
         </div>
         <div class="panel-body d-flex justify-content-end"><div class="total-card"><div class="total-row"><span>Line Amount Subtotal</span><strong>&#8369; <span id="salesOrderTotal"><?= number_format($total, 2, '.', ',') ?></span></strong></div></div></div>
     </section>
-    <div class="d-flex justify-content-end gap-2 mb-4"><button type="submit" class="btn btn-primary">Save Sales Order Draft</button></div>
+    <div class="d-flex justify-content-end gap-2 mb-4"><button type="submit" name="save_action" value="draft" class="btn btn-primary">Save Sales Order Draft</button><button type="submit" name="save_action" value="finalize" class="btn btn-success">Finalize Sales Order</button></div>
 </form>
 <template id="salesOrderLineTemplate"><tr data-line-row>
-    <td><div class="sales-order-item-cell"><select class="form-select form-select-sm so-item" data-field="product_id" required><option value="">Select item</option><?php foreach ($products as $product): ?><option value="<?= (int)$product['id'] ?>" data-description="<?= e($product['qb_description'] ?? '') ?>" data-unit="<?= e($product['u_m'] ?? '') ?>" data-rate="<?= e($product['default_price'] ?? '') ?>"><?= e($product['product_name']) ?></option><?php endforeach; ?></select><button type="button" class="btn btn-outline-danger btn-sm remove-sales-order-line" aria-label="Remove line">&times;</button></div></td>
+    <td><input type="hidden" data-field="source_unit"><input type="hidden" data-field="source_quantity"><input type="hidden" data-field="conversion_factor"><div class="sales-order-item-cell"><select class="form-select form-select-sm so-item" data-field="product_id" required><option value="">Select item</option><?php foreach ($products as $product): ?><option value="<?= (int)$product['id'] ?>" data-description="<?= e($product['qb_description'] ?? '') ?>" data-unit="<?= e($product['u_m'] ?? '') ?>" data-rate=""><?= e($product['product_name']) ?></option><?php endforeach; ?></select><button type="button" class="btn btn-outline-danger btn-sm remove-sales-order-line" aria-label="Remove line">&times;</button></div></td>
     <td><input class="form-control form-control-sm" data-field="description" maxlength="255" required></td><td><select class="form-select form-select-sm" data-field="site_id" required><option value="">Select site</option><?php foreach ($sites as $site): ?><option value="<?= (int)$site['id'] ?>"><?= e($site['site_name']) ?></option><?php endforeach; ?></select></td>
     <td><input class="form-control form-control-sm" type="number" min="1" step="1" data-field="ordered_quantity" value="1" required></td><td><input class="form-control form-control-sm" data-field="lot_number" maxlength="100"></td><td><input class="form-control form-control-sm" data-field="u_m" maxlength="40"></td>
     <td><div class="input-group input-group-sm"><span class="input-group-text">&#8369;</span><input class="form-control currency-input so-rate" type="text" inputmode="decimal" data-field="rate" required></div></td><td><input class="form-control form-control-sm" data-field="class_name" maxlength="100"></td><td><div class="input-group input-group-sm"><span class="input-group-text">&#8369;</span><input class="form-control so-amount" value="0.00" readonly></div></td>

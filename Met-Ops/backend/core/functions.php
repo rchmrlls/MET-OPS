@@ -49,6 +49,12 @@ function log_activity(PDO $pdo, string $action, string $entity, ?int $entityId, 
     $stmt = $pdo->prepare('INSERT INTO activity_logs(employee_id,action,entity_type,entity_id,details,ip_address,created_at) VALUES(?,?,?,?,?,?,NOW())');
     $stmt->execute([$_SESSION['user']['id'] ?? null, $action, $entity, $entityId, $details, substr($_SERVER['REMOTE_ADDR'] ?? '', 0, 45)]);
 }
+function database_column_exists(PDO $pdo, string $table, string $column): bool
+{
+    $check = $pdo->prepare('SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=? LIMIT 1');
+    $check->execute([$table, $column]);
+    return (bool)$check->fetchColumn();
+}
 function next_withdrawal_no(PDO $pdo): string
 {
     $prefix = date('Y-');
@@ -91,6 +97,35 @@ function next_invoice_number(PDO $pdo): string
     $candidate = 'LF' . str_pad((string) $next, $width, '0', STR_PAD_LEFT);
     $check = $pdo->prepare('SELECT 1 FROM invoices WHERE invoice_number=?');
     while (true) { $check->execute([$candidate]); if (!$check->fetchColumn()) return $candidate; $next++; $candidate = 'LF' . str_pad((string) $next, $width, '0', STR_PAD_LEFT); }
+}
+
+function allocate_sales_order_number(PDO $pdo): ?string
+{
+    $prefix = getenv('WQ_SO_NUMBER_PREFIX');
+    if (!is_string($prefix) || trim($prefix) === '') return null;
+    $prefix = trim($prefix);
+    $separator = getenv('WQ_SO_NUMBER_SEPARATOR');
+    $separator = is_string($separator) ? $separator : '';
+    $padding = filter_var(getenv('WQ_SO_NUMBER_PADDING') ?: '6', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 12]]);
+    $start = filter_var(getenv('WQ_SO_NUMBER_START') ?: '1', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$padding || !$start || mb_strlen($prefix . $separator) > 80) throw new RuntimeException('Sales Order numbering configuration is invalid.');
+    $lock = $pdo->prepare("SELECT GET_LOCK('metops_sales_order_number', 10)");
+    $lock->execute();
+    if ((int)$lock->fetchColumn() !== 1) throw new RuntimeException('Sales Order number allocation is busy. Please try again.');
+    try {
+        $base = $prefix . $separator;
+        $rows = $pdo->prepare('SELECT so_number FROM sales_orders WHERE so_number LIKE ?');
+        $rows->execute([$base . '%']);
+        $max = $start - 1;
+        foreach ($rows->fetchAll(PDO::FETCH_COLUMN) as $number) {
+            if (preg_match('/^' . preg_quote($base, '/') . '([0-9]+)$/D', (string)$number, $m)) $max = max($max, (int)$m[1]);
+        }
+        $candidate = $base . str_pad((string)($max + 1), $padding, '0', STR_PAD_LEFT);
+        $exists = $pdo->prepare('SELECT 1 FROM sales_orders WHERE so_number=?');
+        while (true) { $exists->execute([$candidate]); if (!$exists->fetchColumn()) return $candidate; $max++; $candidate = $base . str_pad((string)($max + 1), $padding, '0', STR_PAD_LEFT); }
+    } finally {
+        $pdo->query("SELECT RELEASE_LOCK('metops_sales_order_number')");
+    }
 }
 function get_sites(PDO $pdo): array
 {
